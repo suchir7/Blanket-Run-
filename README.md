@@ -27,6 +27,33 @@ The tests cover register-then-verify donations, deterministic request matches, 5
 
 In `frontend`, run `npm run build` to type-check and build the production bundle.
 
+## Local demo run
+
+1. Start `python app.py` in `backend`.
+2. Start `npm run dev` in `frontend`.
+3. Select the Coordinator demo identity to review inventory, shelter needs, allocations, matches, and ledger checks.
+4. Verify a donation, allocate stock to a shelter request, and show the resulting pickup task.
+5. Switch to a Volunteer identity, claim the task, confirm pickup, mark in transit, and mark delivered.
+6. Switch to the Harbor House Shelter identity and confirm the arrived quantity.
+7. Use the shelter request edit flow to test stale-version handling and request changes.
+8. For redirect/return demonstrations, use an in-transit coordinator pickup and the available coordinator controls.
+
+Demo identities are development-only and must not be described as production authentication. AWS deployment, Cognito, Bedrock model access, deployed concurrency testing, and Amplify hosting are intentionally not claimed in this repository until AWS resources are configured.
+
+## Non-AWS checklist
+
+- [x] Local role workspaces and demo identities.
+- [x] Donation register/verify flow.
+- [x] Shelter request create/edit/version checks.
+- [x] Matching, allocation, and pickup task creation.
+- [x] Claim concurrency behavior and pickup/delivery state transitions.
+- [x] Shelter receipt confirmation.
+- [x] Cancellation, redirect, return, and re-verification lot flows.
+- [x] Deterministic AI request parsing fallback with human review.
+- [x] Focused backend acceptance tests and frontend production build.
+- [ ] Physical desktop/mobile user acceptance review.
+- [ ] Demo video and event submission disclosures.
+
 ## Architecture target
 
 React + Vite + TypeScript frontend; Python Lambda API; API Gateway; DynamoDB; Amplify hosting. Backend operations own authorization, inventory invariants, request versions, allocation and pickup claim conditions. See `docs/architecture.md`.

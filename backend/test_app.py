@@ -145,6 +145,30 @@ class BlanketRunAPITest(unittest.TestCase):
         self.assertEqual(parsed["prioritySuggestion"], "URGENT")
         self.assertEqual({item["itemType"] for item in parsed["items"]}, {"BLANKET", "JACKET"})
 
+    def test_stale_request_edit_is_rejected(self):
+        status, _ = self.request("PATCH", "/requests/req-01", {
+            "expectedVersion": 999,
+            "quantity": 35
+        }, "shelter-01")
+        self.assertEqual(status, 409)
+
+    def test_in_transit_change_marks_request_conflict(self):
+        status, _ = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        for _ in range(2):
+            status, _ = self.request("POST", "/pickups/task-01/advance", None, "vol-01")
+            self.assertEqual(status, 200)
+
+        status, changed = self.request("PATCH", "/requests/req-01", {
+            "expectedVersion": 1,
+            "quantity": 10,
+            "urgency": "Urgent",
+            "needBy": "2026-12-18"
+        }, "coord-01")
+        self.assertEqual(status, 200)
+        self.assertTrue(changed["conflict"])
+        self.assertEqual(changed["surplus"], 10)
+
 
 if __name__ == "__main__":
     unittest.main()
