@@ -19,11 +19,13 @@ The adapter currently demonstrates:
 - atomic-in-process allocation and pickup claims;
 - and coordinator resolution of request changes with committed deliveries.
 - canonical pickup/delivery state routes, cancellation, in-transit redirect, and physical re-verification for returns;
+- request reductions release or shrink only unpicked reservations, while committed deliveries remain accounted for;
+- role-scoped reads and volunteer issue reports attached to assigned active tasks;
 - and a deterministic `/ai/parse-request` fallback that never writes requests directly.
 
 ## Local correctness boundaries
 
-The local adapter uses a process lock and persistent JSON file for development. It is not a production DynamoDB implementation and should not be treated as evidence of distributed atomicity. Production AWS deployment will require DynamoDB transactions/conditional writes and an independently deployable Lambda/API implementation.
+The local adapter requires a known demo identity for protected reads and derives role/ownership from that identity. It uses a process lock and persistent JSON file for development. It is not a production DynamoDB implementation and should not be treated as evidence of distributed atomicity. Production AWS deployment will require verified identity tokens, DynamoDB transactions/conditional writes, and an independently deployable Lambda/API implementation.
 
 The local API enforces demo role checks and shelter ownership for shelter request reads/updates. Shelter receipt confirmation accepts an actual received quantity and records discrepancies against the delivered quantity.
 

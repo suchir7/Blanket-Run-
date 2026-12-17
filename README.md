@@ -4,7 +4,7 @@ Get warmth where it's needed. Blanket Run coordinates verified winter relief sup
 
 ## Development status
 
-Phase 1 foundation in progress. Local development uses a persistent local API so workflows can be developed without AWS credentials. This is explicitly a local adapter; it does not claim that AWS services are configured. AWS deployment is a later step after checking account access, region, billing credits, and estimated costs.
+The local MVP workflows are implemented and acceptance-tested. Local development uses a persistent API adapter so the application can be exercised without AWS credentials. It does not claim that AWS services are configured; production deployment remains a separate step after checking account access, region, billing credits, and estimated costs.
 
 ## Run locally
 
@@ -23,9 +23,9 @@ Run the focused backend API tests from the `backend` folder:
 python -m unittest -v test_app.py
 ```
 
-The tests cover register-then-verify and pending donation lots, deterministic request matches, 50-way pickup claim concurrency, shelter receipt confirmation (including partial quantities), cancellation, canonical pickup/delivery states, redirect/return handling, shelter authorization, stale versions, coordinator visibility of active pickup states, and deterministic AI request parsing.
+The tests cover register-then-verify and pending donation lots, deterministic request matches, 50-way pickup claim concurrency, same-volunteer claim retries, shelter receipt confirmation (including partial quantities), cancellation, canonical pickup/delivery states, redirect/return handling, safe release of excess unpicked reservations after request changes, role-scoped reads, volunteer issue reporting, stale versions, coordinator visibility of active pickup states, and deterministic AI request parsing.
 
-The current focused suite contains 14 API tests, including canonical completion/ledger balance and redirect capacity checks.
+The current focused suite contains 20 API tests, including canonical completion/ledger balance and redirect capacity checks.
 
 The coordinator pickup board includes all nonterminal tasks, including claimed and in-transit deliveries; volunteers can browse available pickups and see their claimed tasks on My route.
 
@@ -53,12 +53,16 @@ Demo identities are development-only and must not be described as production aut
 - [x] Claim concurrency behavior and pickup/delivery state transitions.
 - [x] Shelter receipt confirmation.
 - [x] Cancellation, redirect, return, and re-verification lot flows.
+- [x] Request reductions reconcile excess unpicked reservations without restoring picked-up stock.
+- [x] Volunteer issue reports are restricted to assigned active tasks and visible in the coordinator board/audit trail.
 - [x] Deterministic AI request parsing fallback with human review.
 - [x] Focused backend acceptance tests and frontend production build.
 - [x] Local font stacks; no external font request dependency.
-- [x] Desktop and mobile layouts checked for horizontal overflow.
-- [ ] Physical desktop/mobile user acceptance review.
-- [ ] Demo video and event submission disclosures.
+- [x] Coordinator, volunteer and shelter screens checked at 360, 390, 768, 1024 and 1440px with no horizontal page overflow.
+- [x] Interactive browser checks cover role loading, modal accessibility, mobile navigation, and core delivery workflows.
+- [x] Local demo video recorded.
+- [ ] Human stakeholder review on physical desktop/mobile devices.
+- [ ] Confirm current event rules, complete team-specific disclosures, and submit the video/write-up.
 
 ## Architecture target
 

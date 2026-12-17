@@ -7,14 +7,39 @@ const date=(v:string)=>v?new Date(v+'T00:00:00').toLocaleDateString('en-IN',{day
 export default function App(){
  const [user,setUser]=useState(localStorage.getItem('blanket-user')||identities[0].id), [workspace,setWorkspace]=useState('Overview'),[summary,setSummary]=useState<Summary|null>(null),[lots,setLots]=useState<Lot[]>([]),[pendingLots,setPendingLots]=useState<Lot[]>([]),[requests,setRequests]=useState<RequestItem[]>([]),[available,setAvailable]=useState<Task[]>([]),[mine,setMine]=useState<Task[]>([]),[board,setBoard]=useState<Task[]>([]),[pendingDeliveries,setPendingDeliveries]=useState<Task[]>([]),[events,setEvents]=useState<any[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[modal,setModal]=useState<'donation'|'request'|'edit'|null>(null),[editing,setEditing]=useState<RequestItem|null>(null),[busy,setBusy]=useState(''),[mobile,setMobile]=useState(false)
  const identity=identities.find(i=>i.id===user)||identities[0]
- const load=useCallback(async()=>{setLoading(true);setError('');try{const [s,l,pl,r,a,m,b,p,e]=await Promise.all([api<Summary>('/dashboard/summary',user),api<Lot[]>('/inventory',user),identity.role==='coordinator'?api<Lot[]>('/inventory/pending',user):Promise.resolve([]),api<RequestItem[]>('/requests',user),api<Task[]>('/pickups/available',user),api<Task[]>('/pickups/mine',user),identity.role==='coordinator'?api<Task[]>('/pickups/board',user):Promise.resolve([]),api<Task[]>('/deliveries/pending',user),api<any[]>('/events',user)]);setSummary(s);setLots(l);setPendingLots(pl);setRequests(r);setAvailable(a);setMine(m);setBoard(b);setPendingDeliveries(p);setEvents(e)}catch(e){setError(e instanceof Error?e.message:'Could not connect to Blanket Run API')}finally{setLoading(false)}},[user,identity.role])
+ const load=useCallback(async()=>{
+  setLoading(true);setError('')
+  try{
+   const coordinator=identity.role==='coordinator', volunteer=identity.role==='volunteer', shelter=identity.role==='shelter'
+   const [s,l,pl,r,a,m,b,p,e]=await Promise.all([
+    coordinator?api<Summary>('/dashboard/summary',user):Promise.resolve(null),
+    coordinator?api<Lot[]>('/inventory',user):Promise.resolve([]),
+    coordinator?api<Lot[]>('/inventory/pending',user):Promise.resolve([]),
+    volunteer?Promise.resolve([]):api<RequestItem[]>('/requests',user),
+    volunteer?api<Task[]>('/pickups/available',user):Promise.resolve([]),
+    volunteer?api<Task[]>('/pickups/mine',user):Promise.resolve([]),
+    coordinator?api<Task[]>('/pickups/board',user):Promise.resolve([]),
+    shelter?api<Task[]>('/deliveries/pending',user):Promise.resolve([]),
+    coordinator?api<any[]>('/events',user):Promise.resolve([])
+   ])
+   setSummary(s);setLots(l);setPendingLots(pl);setRequests(r);setAvailable(a);setMine(m);setBoard(b);setPendingDeliveries(p);setEvents(e)
+  }catch(e){setError(e instanceof Error?e.message:'Could not connect to Blanket Run API')}finally{setLoading(false)}
+ },[user,identity.role])
  useEffect(()=>{localStorage.setItem('blanket-user',user);load()},[user,load]); useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(''),3400);return()=>clearTimeout(t)}},[toast])
  const action=async(name:string,fn:()=>Promise<unknown>)=>{setBusy(name);try{await fn();setToast('Saved successfully');await load();return true}catch(e){setToast(e instanceof Error?e.message:'Action failed');return false}finally{setBusy('')}}
  const nav=identity.role==='volunteer'?[['My route','truck'],['Available pickups','box']]:identity.role==='shelter'?[['My requests','heart'],['Overview','overview']]:[['Overview','overview'],['Inventory','box'],['Shelter needs','heart'],['Volunteer pickups','truck'],['Activity log','activity']]
  const activeTasks=identity.role==='volunteer'?(workspace==='My route'?mine:available):board
  const filteredRequests=useMemo(()=>requests,[requests])
- return <div className="app-shell"><aside className={`sidebar ${mobile?'open':''}`}><a className="brand" onClick={()=>setWorkspace('Overview')}><span className="brand-mark"><Snowflake size={23}/></span><span><b>blanket run</b><small>WINTER RELIEF, IN MOTION</small></span></a><div className="season-card"><div className="season-icon"><Snowflake size={18}/></div><div><strong>Winter response</strong><span>Season 2026 · Active</span></div><span className="live-dot"/></div><p className="nav-label">WORKSPACE</p><nav>{nav.map(([label,icon])=><button key={label} className={`nav-item ${workspace===label?'selected':''}`} onClick={()=>{setWorkspace(label);setMobile(false)}}>{icon==='overview'?<Layers3 size={17}/>:icon==='box'?<Boxes size={17}/>:icon==='heart'?<HeartHandshake size={17}/>:icon==='truck'?<Truck size={17}/>:<Activity size={17}/>}<span>{label}</span>{label==='Volunteer pickups'&&summary?.availableTasks?<em>{summary.availableTasks}</em>:null}</button>)}</nav><div className="sidebar-bottom"><div className="trust-row"><ShieldCheck size={17}/><span>Verified supply network</span><span className="tiny-check"><Check size={11}/></span></div><div className="user-card"><div className="avatar">{identity.label.split(' ').slice(0,2).map(x=>x[0]).join('')}</div><div className="user-info"><b>{identity.label.split(' · ')[0]}</b><span>{identity.role} · demo</span></div><ChevronDown size={15}/></div></div></aside>
- <main className="main"><header className="topbar"><button className="mobile-menu" onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Operations <span>/</span> <b>{workspace}</b></div><div className="top-actions"><span className="demo-pill"><i/> DEMO MODE</span><button className="icon-btn" title="Refresh data" onClick={load}><RefreshCw size={17}/></button><button className="icon-btn notification" title="Notifications"><Bell size={17}/><i/></button><div className="top-divider"/><select aria-label="Demo identity" value={user} onChange={e=>setUser(e.target.value)}>{identities.map(i=><option value={i.id} key={i.id}>{i.label}</option>)}</select></div></header>
+ return <div className="app-shell">
+  <aside className={`sidebar ${mobile?'open':''}`}>
+   <a className="brand" href="#overview" onClick={e=>{e.preventDefault();setWorkspace('Overview');setMobile(false)}}><span className="brand-mark"><Snowflake size={23}/></span><span><b>blanket run</b><small>WINTER RELIEF, IN MOTION</small></span></a>
+   <button className="sidebar-close" type="button" aria-label="Close navigation menu" onClick={()=>setMobile(false)}><X size={17}/></button>
+   <div className="season-card"><div className="season-icon"><Snowflake size={18}/></div><div><strong>Winter response</strong><span>Season 2026 · Active</span></div><span className="live-dot"/></div>
+   <p className="nav-label">WORKSPACE</p>
+   <nav>{nav.map(([label,icon])=><button key={label} className={`nav-item ${workspace===label?'selected':''}`} onClick={()=>{setWorkspace(label);setMobile(false)}}>{icon==='overview'?<Layers3 size={17}/>:icon==='box'?<Boxes size={17}/>:icon==='heart'?<HeartHandshake size={17}/>:icon==='truck'?<Truck size={17}/>:<Activity size={17}/>}<span>{label}</span>{label==='Volunteer pickups'&&summary?.availableTasks?<em>{summary.availableTasks}</em>:null}</button>)}</nav>
+   <div className="sidebar-bottom"><div className="trust-row"><ShieldCheck size={17}/><span>Verified supply network</span><span className="tiny-check"><Check size={11}/></span></div><div className="user-card"><div className="avatar">{identity.label.split(' ').slice(0,2).map(x=>x[0]).join('')}</div><div className="user-info"><b>{identity.label.split(' · ')[0]}</b><span>{identity.role} · demo</span></div><ChevronDown size={15}/></div></div>
+  </aside>
+ <main className="main" id="overview"><header className="topbar"><button className="mobile-menu" aria-label="Open navigation menu" aria-expanded={mobile} onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Operations <span>/</span> <b>{workspace}</b></div><div className="top-actions"><span className="demo-pill"><i/> DEMO MODE</span><button className="icon-btn" title="Refresh data" onClick={load}><RefreshCw size={17}/></button><button className="icon-btn notification" title="Notifications"><Bell size={17}/><i/></button><div className="top-divider"/><select aria-label="Demo identity" value={user} onChange={e=>setUser(e.target.value)}>{identities.map(i=><option value={i.id} key={i.id}>{i.label}</option>)}</select></div></header>
  {error?<div className="error-banner"><CircleAlert/><div><b>Can't reach the Blanket Run API</b><span>{error} — start `python app.py` in the backend folder.</span></div><button onClick={load}><RefreshCw size={15}/> Retry</button></div>:null}
  {loading&&!summary?<div className="content"><div className="loading-card">Loading workspace…</div></div>:identity.role==='volunteer'?<VolunteerWorkspace workspace={workspace} setWorkspace={setWorkspace} tasks={activeTasks} loading={loading} busy={busy} action={action}/>:identity.role==='shelter'?<ShelterWorkspace workspace={workspace} requests={filteredRequests.filter(r=>r.shelter===identity.label.split(' · ')[0])} pending={pendingDeliveries} loading={loading} busy={busy} action={action} setModal={setModal} setEditing={setEditing}/>:<Coordinator workspace={workspace} setWorkspace={setWorkspace} summary={summary} lots={lots} pendingLots={pendingLots} requests={filteredRequests} tasks={activeTasks} events={events} loading={loading} setModal={setModal} busy={busy} action={action}/>}
  <footer><span>Blanket Run <b>·</b> Get warmth where it's needed.</span><span>Local development · Demo data only</span></footer></main>
@@ -32,20 +57,42 @@ function metric(title:string,value:number,sub:string,icon:string,color:string,tr
 function PageHead({eyebrow,title,text,action}:any){return <div className="page-head"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{text}</p></div>{action}</div>}
 function PanelHead({title,subtitle}:any){return <div className="panel-heading table-panel-head"><div><h2>{title}</h2><p>{subtitle}</p></div></div>}
 function RequestRow({r,onClick}:any){return <button className="request-row" onClick={onClick}><span className={`urgency-dot ${r.urgency.toLowerCase()}`}/><div className="request-main"><b>{r.shelter}</b><span>Need {r.quantity-r.accepted} {r.item} · {r.urgency} priority</span></div><div className="request-due"><span>NEEDED BY</span><b>{date(r.needBy)}</b></div><ArrowRight size={16}/></button>}
-function RequestCard({r,lots,busy,action,onEdit}:any){const [lot,setLot]=useState('');const [qty,setQty]=useState('');const suitable=lots.filter((l:Lot)=>l.item===r.item&&l.available>0);const need=Math.max(0,r.quantity-r.accepted-r.inTransit-r.reserved);return <article className="request-card"><div className="request-card-top"><span className={`priority ${r.urgency.toLowerCase()}`}><i/>{r.urgency} priority</span><span className="version">v{r.version}</span></div><h2>{r.shelter}</h2><p>Needs {money(r.quantity)} {r.item} by {date(r.needBy)}</p>{onEdit&&<button className="edit-request" onClick={()=>onEdit(r)}>Edit request</button>}<div className="conservation"><b>Need fulfillment</b><div className="progress"><i style={{width:`${Math.min(100,(r.accepted+r.inTransit+r.reserved)/Math.max(1,r.quantity)*100)}%`}}/></div><div className="conservation-labels"><span><i className="accepted-dot"/>Accepted <b>{r.accepted}</b></span><span><i className="transit-dot"/>In transit <b>{r.inTransit}</b></span><span><i className="reserved-dot"/>Reserved <b>{r.reserved}</b></span><span><i className="unallocated-dot"/>Open <b>{need}</b></span></div></div>{need>0&&lots.length>0&&<div className="allocate-form"><select aria-label="Choose stock lot" value={lot} onChange={e=>setLot(e.target.value)}><option value="">Choose verified stock</option>{suitable.map((l:Lot)=><option key={l.id} value={l.id}>{l.centre} · {l.available} available</option>)}</select><input type="number" min="1" max={need} placeholder={`Up to ${need}`} value={qty} onChange={e=>setQty(e.target.value)}/><button className="allocate-btn" disabled={!lot||!qty||busy==='allocate'} onClick={()=>action('allocate',()=>api(`/requests/${r.id}/allocate`,'coord-01',{method:'POST',body:JSON.stringify({lotId:lot,quantity:Number(qty)})}))}>{busy==='allocate'?'…':'Match & allocate'}</button></div>}{r.conflict&&<div className="conflict"><CircleAlert size={15}/><span>Committed delivery exceeds the revised need. Coordinator review required.</span>{!onEdit&&<button className="allocate-btn" disabled={busy==='resolve'} onClick={()=>action('resolve',()=>api(`/requests/${r.id}/resolve`,'coord-01',{method:'POST',body:JSON.stringify({option:'complete'})}))}>Complete revised need</button>}</div>}</article>}
+function RequestCard({r,lots,busy,action,onEdit}:any){
+ const [lot,setLot]=useState('')
+ const [qty,setQty]=useState('')
+ const suitable=lots.filter((l:Lot)=>l.item===r.item&&l.available>0)
+ const need=Math.max(0,r.quantity-r.accepted-r.inTransit-r.reserved)
+ return <article className="request-card">
+  <div className="request-card-top"><span className={`priority ${r.urgency.toLowerCase()}`}><i/>{r.urgency} priority</span><span className="version">v{r.version}</span></div>
+  <h2>{r.shelter}</h2><p>Needs {money(r.quantity)} {r.item} by {date(r.needBy)}</p>
+  {onEdit&&<button className="edit-request" onClick={()=>onEdit(r)}>Edit request</button>}
+  <div className="conservation"><b>Need fulfillment</b><div className="progress"><i style={{width:`${Math.min(100,(r.accepted+r.inTransit+r.reserved)/Math.max(1,r.quantity)*100)}%`}}/></div><div className="conservation-labels"><span><i className="accepted-dot"/>Accepted <b>{r.accepted}</b></span><span><i className="transit-dot"/>In transit <b>{r.inTransit}</b></span><span><i className="reserved-dot"/>Reserved <b>{r.reserved}</b></span><span><i className="unallocated-dot"/>Open <b>{need}</b></span></div></div>
+  {need>0&&lots.length>0&&<div className="allocate-form"><select aria-label="Choose stock lot" value={lot} onChange={e=>setLot(e.target.value)}><option value="">Choose verified stock</option>{suitable.map((l:Lot)=><option key={l.id} value={l.id}>{l.centre} · {l.available} available</option>)}</select><input aria-label={`Quantity to allocate to ${r.shelter}`} type="number" min="1" max={need} placeholder={`Up to ${need}`} value={qty} onChange={e=>setQty(e.target.value)}/><button className="allocate-btn" disabled={!lot||!qty||busy==='allocate'} onClick={()=>action('allocate',()=>api(`/requests/${r.id}/allocate`,'coord-01',{method:'POST',body:JSON.stringify({lotId:lot,quantity:Number(qty)})}))}>{busy==='allocate'?'…':'Match & allocate'}</button></div>}
+  {r.conflict&&<div className="conflict"><CircleAlert size={15}/><span>Committed delivery exceeds the revised need. Coordinator review required.</span>{!onEdit&&<button className="allocate-btn" disabled={busy==='resolve'} onClick={()=>action('resolve',()=>api(`/requests/${r.id}/resolve`,'coord-01',{method:'POST',body:JSON.stringify({option:'complete'})}))}>Complete revised need</button>}</div>}
+ </article>
+}
 function TaskCard({t,volunteer,busy,action,requests=[],onClaimed}:any){
  const [target,setTarget]=useState('')
+ const [issueOpen,setIssueOpen]=useState(false),[issueCategory,setIssueCategory]=useState('DELAY'),[issueDescription,setIssueDescription]=useState('')
  const next:{[key:string]:string}={CLAIMED:'Confirm pickup',PICKED_UP:'Start delivery',IN_TRANSIT:'Confirm arrival'}
  const user=localStorage.getItem('blanket-user')||'vol-01'
  const advance=async()=>action(`task-${t.id}`,()=>api(`/pickups/${t.id}/advance`,user,{method:'POST'}))
  const cancel=async()=>action(`cancel-${t.id}`,()=>api(`/pickups/${t.id}/cancel`,user,{method:'POST'}))
+ const reportIssue=async(e:any)=>{e.preventDefault();const saved=await action(`issue-${t.id}`,()=>api(`/deliveries/${t.id}/issue`,user,{method:'POST',body:JSON.stringify({category:issueCategory,description:issueDescription})}));if(saved){setIssueOpen(false);setIssueDescription('')}}
  const compatible=requests.filter((r:RequestItem)=>r.item===t.item&&r.id!==t.requestId)
  return <article className="task-card">
   <div className="task-card-head"><span className={`task-status ${t.status.toLowerCase()}`}><i/>{t.status.replace('_',' ')}</span><span className="task-qty">{t.quantity}<small> items</small></span></div>
   <div className="route"><div className="route-point"><span className="route-dot pickup"/><div><small>PICK UP AT</small><b>{t.centre}</b></div></div><span className="route-line"/><div className="route-point"><span className="route-dot destination"/><div><small>DELIVER TO</small><b>{t.shelter}</b></div></div></div>
   <div className="task-meta"><span><PackageCheck size={15}/>{t.item}</span><span><Clock3 size={15}/>Today · Flexible pickup</span></div>
+  {t.issues?.map((issue:any)=><div className="issue-note" key={issue.id}><CircleAlert size={15}/><span><b>{issue.category.toLowerCase().replaceAll('_',' ')}</b> · {issue.description}</span></div>)}
   {t.status==='AVAILABLE'?<button className="primary-btn full" disabled={busy===`task-${t.id}`} onClick={async()=>{const claimed=await action(`task-${t.id}`,()=>api(`/pickups/${t.id}/claim`,user,{method:'POST'}));if(claimed&&volunteer)onClaimed?.()}}><HeartHandshake size={16}/>{busy===`task-${t.id}`?'Claiming…':'Claim this pickup'}</button>:next[t.status]?<button className="primary-btn full" disabled={busy===`task-${t.id}`} onClick={advance}><Check size={16}/>{next[t.status]}</button>:null}
   {volunteer&&t.status==='CLAIMED'&&<button className="quiet-btn full" disabled={busy===`cancel-${t.id}`} onClick={cancel}>Cancel claimed pickup</button>}
+  {volunteer&&['CLAIMED','PICKED_UP','IN_TRANSIT'].includes(t.status)&&<button className="quiet-btn full" onClick={()=>setIssueOpen(!issueOpen)}>{issueOpen?'Cancel report':'Report an issue'}</button>}
+  {issueOpen&&<form className="issue-report" onSubmit={reportIssue}>
+   <label>Issue type<select aria-label="Issue type" value={issueCategory} onChange={e=>setIssueCategory(e.target.value)}><option value="DELAY">Delay</option><option value="MISSING_ITEMS">Missing items</option><option value="DAMAGE">Damaged goods</option><option value="WRONG_DESTINATION">Wrong destination</option><option value="OTHER">Other</option></select></label>
+   <label>What happened?<textarea aria-label="Issue description" maxLength={500} required value={issueDescription} onChange={e=>setIssueDescription(e.target.value)} placeholder="Keep this operational; don't include recipient personal details."/></label>
+   <button className="allocate-btn" disabled={busy===`issue-${t.id}`||!issueDescription.trim()}>{busy===`issue-${t.id}`?'Sending…':'Send report'}</button>
+  </form>}
   {!volunteer&&t.status==='AVAILABLE'&&<button className="quiet-btn full" disabled={busy===`cancel-${t.id}`} onClick={cancel}>Cancel pickup</button>}
   {!volunteer&&t.status==='IN_TRANSIT'&&<div className="allocate-form">
    <select aria-label="Redirect to shelter request" value={target} onChange={e=>setTarget(e.target.value)}><option value="">Redirect to compatible request</option>{compatible.map((r:RequestItem)=><option value={r.id} key={r.id}>{r.shelter} · {r.quantity} {r.item}</option>)}</select>
@@ -100,8 +147,82 @@ function AIRequestAssistant({user}:any){
  }
  return <div className="ai-assistant"><div><Sparkles size={15}/><b>Draft with request assistant</b></div><textarea value={text} onChange={e=>setText(e.target.value)} placeholder="e.g. We urgently need 40 blankets and 20 jackets by tomorrow."/><button type="button" className="quiet-btn" disabled={!text.trim()||loading} onClick={parse}>{loading?'Parsing…':'Preview extracted fields'}</button>{error&&<span className="form-error">{error}</span>} {result&&<small>Preview: {result.items?.map((i:any)=>`${i.quantity||'unclear'} ${i.itemType}`).join(', ')||'No items detected'} · {result.prioritySuggestion}. Review and edit the form before submitting.</small>}</div>
 }
-function Modal({kind,user,onClose,onSaved}:any){const [saving,setSaving]=useState(false),[error,setError]=useState('');const submit=async(e:any)=>{e.preventDefault();setSaving(true);setError('');const f=new FormData(e.currentTarget);try{const body=kind==='donation'?{item:f.get('item'),quantity:Number(f.get('quantity')),centre:f.get('centre'),condition:f.get('condition')}:{item:f.get('item'),quantity:Number(f.get('quantity')),urgency:f.get('urgency'),needBy:f.get('needBy'),shelter:f.get('shelter')};if(kind==='donation'){const registered=await api<any>('/donations/register',user,{method:'POST',body:JSON.stringify(body)});await api(`/donations/${registered.id}/verify`,user,{method:'POST',body:JSON.stringify({quantity:body.quantity})})}else await api('/requests',user,{method:'POST',body:JSON.stringify(body)});await onSaved()}catch(e){setError(e instanceof Error?e.message:'Could not save');setSaving(false)}};return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><form className="modal" onSubmit={submit}><button className="modal-close" type="button" onClick={onClose}><X size={18}/></button><div className="modal-symbol">{kind==='donation'?<PackageCheck/>:<HeartHandshake/>}</div><div className="eyebrow">{kind==='donation'?'PHYSICAL VERIFICATION':'SHELTER PARTNER'}</div><h2>{kind==='donation'?'Verify received stock':'Request winter supplies'}</h2><p>{kind==='donation'?'Only physically checked items enter available inventory.':'Share your current need with the coordinator team.'}</p>{kind==='request'?<AIRequestAssistant user={user}/>:null}{kind==='donation'?<label>Collection centre<select name="centre"><option>Northside Collection Hub</option><option>Riverside Community Hall</option></select></label>:<label>Shelter name<input name="shelter" required defaultValue={identities.find(i=>i.id===user)?.role==='shelter'?'Harbor House':''} placeholder="Your shelter"/></label>}<div className="form-row"><label>Item type<select name="item"><option value="blankets">Blankets</option><option value="jackets">Winter jackets</option></select></label><label>Quantity<input name="quantity" type="number" min="1" required placeholder="e.g. 30"/></label></div>{kind==='donation'?<label>Condition<select name="condition"><option>Excellent</option><option>Good</option><option>Usable</option></select></label>:<><div className="form-row"><label>Priority<select name="urgency"><option>Urgent</option><option>High</option><option>Normal</option></select></label><label>Needed by<input name="needBy" type="date"/></label></div><div className="form-hint"><Sparkles size={15}/> You can add details to your request after submitting.</div></>}{error&&<div className="form-error"><CircleAlert size={15}/>{error}</div>}<button className="primary-btn full modal-submit" disabled={saving}>{saving?'Saving…':kind==='donation'?'Confirm physical verification':'Submit supply request'} <ArrowRight size={16}/></button><small className="modal-demo">Demo mode · Changes are saved to the local development API.</small></form></div>}
+function Modal({kind,user,onClose,onSaved}:any){
+ const [saving,setSaving]=useState(false),[error,setError]=useState('')
+ const submit=async(e:any)=>{
+  e.preventDefault();setSaving(true);setError('')
+  const f=new FormData(e.currentTarget)
+  try{
+   const body=kind==='donation'
+    ?{item:f.get('item'),quantity:Number(f.get('quantity')),centre:f.get('centre'),condition:f.get('condition')}
+    :{item:f.get('item'),quantity:Number(f.get('quantity')),urgency:f.get('urgency'),needBy:f.get('needBy'),shelter:f.get('shelter')}
+   if(kind==='donation'){
+    const registered=await api<any>('/donations/register',user,{method:'POST',body:JSON.stringify(body)})
+    await api(`/donations/${registered.id}/verify`,user,{method:'POST',body:JSON.stringify({quantity:body.quantity})})
+   }else await api('/requests',user,{method:'POST',body:JSON.stringify(body)})
+   await onSaved()
+  }catch(e){setError(e instanceof Error?e.message:'Could not save');setSaving(false)}
+ }
+ return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}>
+  <form className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading" onSubmit={submit}>
+   <button className="modal-close" type="button" aria-label="Close dialog" autoFocus onClick={onClose}><X size={18}/></button>
+   <div className="modal-symbol">{kind==='donation'?<PackageCheck/>:<HeartHandshake/>}</div>
+   <div className="eyebrow">{kind==='donation'?'PHYSICAL VERIFICATION':'SHELTER PARTNER'}</div>
+   <h2 id="modal-heading">{kind==='donation'?'Verify received stock':'Request winter supplies'}</h2>
+   <p>{kind==='donation'?'Only physically checked items enter available inventory.':'Share your current need with the coordinator team.'}</p>
+   {kind==='request'?<AIRequestAssistant user={user}/>:null}
+   {kind==='donation'
+    ?<label>Collection centre<select name="centre"><option>Northside Collection Hub</option><option>Riverside Community Hall</option></select></label>
+    :<label>Shelter name<input name="shelter" required defaultValue={identities.find(i=>i.id===user)?.role==='shelter'?'Harbor House':''} placeholder="Your shelter"/></label>}
+   <div className="form-row">
+    <label>Item type<select name="item"><option value="blankets">Blankets</option><option value="jackets">Winter jackets</option></select></label>
+    <label>Quantity<input name="quantity" type="number" min="1" required placeholder="e.g. 30"/></label>
+   </div>
+   {kind==='donation'
+    ?<label>Condition<select name="condition"><option>Excellent</option><option>Good</option><option>Usable</option></select></label>
+    :<>
+      <div className="form-row">
+       <label>Priority<select name="urgency"><option>Urgent</option><option>High</option><option>Normal</option></select></label>
+       <label>Needed by<input name="needBy" type="date"/></label>
+      </div>
+      <div className="form-hint"><Sparkles size={15}/> You can add details to your request after submitting.</div>
+     </>}
+   {error&&<div className="form-error" role="alert"><CircleAlert size={15}/>{error}</div>}
+   <button className="primary-btn full modal-submit" disabled={saving}>{saving?'Saving…':kind==='donation'?'Confirm physical verification':'Submit supply request'} <ArrowRight size={16}/></button>
+   <small className="modal-demo">Demo mode · Changes are saved to the local development API.</small>
+  </form>
+ </div>
+}
 
-function RequestEditModal({request,user,onClose,onSaved}:any){const [saving,setSaving]=useState(false),[error,setError]=useState('');if(!request)return null;const submit=async(e:any)=>{e.preventDefault();setSaving(true);setError('');const f=new FormData(e.currentTarget);try{await api(`/requests/${request.id}`,user,{method:'PATCH',body:JSON.stringify({expectedVersion:request.version,quantity:Number(f.get('quantity')),urgency:f.get('urgency'),needBy:f.get('needBy')})});await onSaved()}catch(e){setError(e instanceof Error?e.message:'Could not update request');setSaving(false)}};return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><form className="modal" onSubmit={submit}><button className="modal-close" type="button" onClick={onClose}><X size={18}/></button><div className="modal-symbol"><HeartHandshake/></div><div className="eyebrow">REQUEST REVISION · VERSION {request.version}</div><h2>Update your need</h2><p>In-transit or accepted goods stay committed. A conflict is raised if they exceed your revised need.</p><label>Item type<input disabled value={request.item}/></label><div className="form-row"><label>Quantity<input name="quantity" type="number" min="1" required defaultValue={request.quantity}/></label><label>Priority<select name="urgency" defaultValue={request.urgency}><option>Urgent</option><option>High</option><option>Normal</option></select></label></div><label>Needed by<input name="needBy" type="date" defaultValue={request.needBy}/></label>{error&&<div className="form-error"><CircleAlert size={15}/>{error}</div>}<button className="primary-btn full modal-submit" disabled={saving}>{saving?'Saving…':'Save revised request'} <ArrowRight size={16}/></button><small className="modal-demo">Updates require the request version shown above.</small></form></div>}
+function RequestEditModal({request,user,onClose,onSaved}:any){
+ const [saving,setSaving]=useState(false),[error,setError]=useState('')
+ if(!request)return null
+ const submit=async(e:any)=>{
+  e.preventDefault();setSaving(true);setError('')
+  const f=new FormData(e.currentTarget)
+  try{
+   await api(`/requests/${request.id}`,user,{method:'PATCH',body:JSON.stringify({expectedVersion:request.version,quantity:Number(f.get('quantity')),urgency:f.get('urgency'),needBy:f.get('needBy')})})
+   await onSaved()
+  }catch(e){setError(e instanceof Error?e.message:'Could not update request');setSaving(false)}
+ }
+ return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}>
+  <form className="modal" role="dialog" aria-modal="true" aria-labelledby="request-edit-heading" onSubmit={submit}>
+   <button className="modal-close" type="button" aria-label="Close dialog" autoFocus onClick={onClose}><X size={18}/></button>
+   <div className="modal-symbol"><HeartHandshake/></div>
+   <div className="eyebrow">REQUEST REVISION · VERSION {request.version}</div>
+   <h2 id="request-edit-heading">Update your need</h2>
+   <p>In-transit or accepted goods stay committed. A conflict is raised if they exceed your revised need.</p>
+   <label>Item type<input disabled value={request.item}/></label>
+   <div className="form-row">
+    <label>Quantity<input name="quantity" type="number" min="1" required defaultValue={request.quantity}/></label>
+    <label>Priority<select name="urgency" defaultValue={request.urgency}><option>Urgent</option><option>High</option><option>Normal</option></select></label>
+   </div>
+   <label>Needed by<input name="needBy" type="date" defaultValue={request.needBy}/></label>
+   {error&&<div className="form-error" role="alert"><CircleAlert size={15}/>{error}</div>}
+   <button className="primary-btn full modal-submit" disabled={saving}>{saving?'Saving…':'Save revised request'} <ArrowRight size={16}/></button>
+   <small className="modal-demo">Updates require the request version shown above.</small>
+  </form>
+ </div>
+}
 
 

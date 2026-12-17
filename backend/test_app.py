@@ -33,11 +33,14 @@ class BlanketRunAPITest(unittest.TestCase):
 
     def request(self, method, path, body=None, user="coord-01"):
         data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if user is not None:
+            headers["X-Demo-User"] = user
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.port}{path}",
             data=data,
             method=method,
-            headers={"Content-Type": "application/json", "X-Demo-User": user},
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
@@ -124,6 +127,110 @@ class BlanketRunAPITest(unittest.TestCase):
             "quantity": 20
         }, "shelter-01")
         self.assertEqual(status, 403)
+
+    def test_read_routes_enforce_roles_and_require_identity(self):
+        forbidden = [
+            ("/inventory", "vol-01"),
+            ("/requests", "vol-01"),
+            ("/pickups/available", "coord-01"),
+            ("/pickups/mine", "coord-01"),
+            ("/events", "shelter-01"),
+            ("/deliveries/pending", "vol-01"),
+            ("/dashboard/summary", "shelter-01"),
+            ("/ledger/verify", "vol-01"),
+            ("/requests/req-01/matches", "shelter-01"),
+        ]
+        for path, user in forbidden:
+            with self.subTest(path=path, user=user):
+                status, _ = self.request("GET", path, None, user)
+                self.assertEqual(status, 403)
+
+        status, _ = self.request("GET", "/inventory", None, None)
+        self.assertEqual(status, 401)
+        status, _ = self.request("GET", "/health", None, None)
+        self.assertEqual(status, 200)
+
+    def test_request_reduction_partially_releases_unpicked_reservation(self):
+        status, claimed = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+
+        status, updated = self.request("PATCH", "/requests/req-01", {
+            "expectedVersion": 1,
+            "quantity": 15
+        }, "shelter-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["releasedReserved"], 5)
+        self.assertEqual(updated["reserved"], 15)
+
+        db = json.loads(app.DATA.read_text(encoding="utf-8"))
+        task = next(item for item in db["tasks"] if item["id"] == claimed["id"])
+        lot = next(item for item in db["lots"] if item["id"] == "lot-01")
+        self.assertEqual(task["status"], "CLAIMED")
+        self.assertEqual(task["volunteer"], "vol-01")
+        self.assertEqual(task["quantity"], 15)
+        self.assertEqual(lot["reserved"], 15)
+
+    def test_request_reduction_cancels_fully_excess_pickup(self):
+        db = copy.deepcopy(app.SEED)
+        db["requests"][0]["accepted"] = 10
+        app.DATA.write_text(json.dumps(db), encoding="utf-8")
+        status, updated = self.request("PATCH", "/requests/req-01", {
+            "expectedVersion": 1,
+            "quantity": 10
+        }, "shelter-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["releasedReserved"], 20)
+        self.assertEqual(updated["reserved"], 0)
+
+        db = json.loads(app.DATA.read_text(encoding="utf-8"))
+        task = next(item for item in db["tasks"] if item["id"] == "task-01")
+        lot = next(item for item in db["lots"] if item["id"] == "lot-01")
+        self.assertEqual(task["status"], "CANCELLED")
+        self.assertEqual(task["quantity"], 20)
+        self.assertEqual(lot["reserved"], 0)
+        self.assertTrue(all(item["balanced"] for item in self.request("GET", "/ledger/verify")[1]["lots"]))
+
+    def test_same_volunteer_claim_retry_is_idempotent(self):
+        status, first = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, retry = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(retry, first)
+        events = json.loads(app.DATA.read_text(encoding="utf-8"))["events"]
+        self.assertEqual(sum(event["type"] == "PICKUP_CLAIMED" for event in events), 1)
+
+    def test_assigned_volunteer_reports_auditable_delivery_issue(self):
+        status, _ = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+
+        payload = {"category": "DAMAGE", "description": "Outer blanket package is torn."}
+        status, issue = self.request("POST", "/deliveries/task-01/issue", payload, "vol-01")
+        self.assertEqual(status, 201)
+        self.assertEqual(issue["category"], "DAMAGE")
+
+        status, board = self.request("GET", "/pickups/board", None, "coord-01")
+        task = next(item for item in board if item["id"] == "task-01")
+        self.assertEqual(task["issues"], [issue])
+
+        events = json.loads(app.DATA.read_text(encoding="utf-8"))["events"]
+        event = next(item for item in events if item["type"] == "DELIVERY_ISSUE_REPORTED")
+        self.assertEqual(event["entityId"], "task-01")
+        self.assertEqual(event["metadata"]["description"], payload["description"])
+
+    def test_issue_reporting_checks_owner_and_payload(self):
+        status, _ = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        payload = {"category": "DELAY", "description": "Vehicle is delayed."}
+        status, _ = self.request("POST", "/deliveries/task-01/issue", payload, "vol-02")
+        self.assertEqual(status, 403)
+        status, _ = self.request("POST", "/deliveries/task-01/issue", {
+            "category": "UNKNOWN", "description": "Vehicle is delayed."
+        }, "vol-01")
+        self.assertEqual(status, 422)
+        status, _ = self.request("POST", "/deliveries/task-01/issue", {
+            "category": "DELAY", "description": " "
+        }, "vol-01")
+        self.assertEqual(status, 422)
 
     def test_canonical_complete_transition_and_ledger_balance(self):
         status, _ = self.request("POST", "/pickups/task-01/claim", None, "vol-01")

@@ -63,14 +63,15 @@ Delete `backend/data.json` while the backend is stopped. The API then recreates 
 3. Open Inventory and verify a pending donation lot, or use the donation modal for register-and-verify.
 4. Open Shelter needs, choose a stock lot, enter a quantity, and allocate.
 5. Open Volunteer pickups or switch to a volunteer and claim the created task.
-6. Advance the task through pickup, transit, and delivered states.
+6. Advance the task through pickup, transit, and delivered states; report an operational issue on an active task if needed.
 7. Switch to Harbor House and enter the actual received quantity.
-8. Test a shelter request edit and stale-version handling.
-9. For redirect/return, use an in-transit coordinator task and its compatible-request/return controls.
+8. Test a shelter request edit, including reducing the request below unpicked reservations and checking the released stock.
+9. Test stale-version handling.
+10. For redirect/return, use an in-transit coordinator task and its compatible-request/return controls.
 
 ## Responsive behavior
 
-The interface uses role-specific navigation, stacked layouts on narrow screens, and has been checked at 390px and 1440px widths for horizontal overflow. Keep new controls within the existing 360px minimum viewport and validate any new layout at 360px, 390px, 768px, 1024px, and 1440px.
+The interface uses role-specific navigation and stacked layouts on narrow screens. Browser checks cover coordinator, volunteer, and shelter views at 360px, 390px, 768px, 1024px, and 1440px without horizontal page overflow. These automated browser checks do not replace stakeholder testing on physical devices.
 
 ## Troubleshooting
 
