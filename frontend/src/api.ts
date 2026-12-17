@@ -6,6 +6,6 @@ export async function api<T>(path:string, user:string, init:RequestInit={}):Prom
  if(!response.ok) throw new Error(data.error||`Request failed (${response.status})`)
  return data as T
 }
-export type Lot={id:string;centre:string;item:string;physical:number;reserved:number;available:number;condition:string}
+export type Lot={id:string;centre:string;item:string;physical:number;reserved:number;available:number;condition:string;status?:string;verified?:boolean}
 export type RequestItem={id:string;shelter:string;item:string;quantity:number;urgency:string;needBy:string;version:number;accepted:number;inTransit:number;reserved:number;allocated:number;conflict?:boolean}
 export type Task={id:string;requestId:string;shelter:string;centre:string;item:string;quantity:number;status:string;volunteer?:string}

@@ -44,6 +44,10 @@ class API(BaseHTTPRequestHandler):
    db=load(); path=urlparse(self.path).path
    if path=="/health": return self.send(200,{"ok":True,"mode":"local-development"})
    if path=="/inventory": return self.send(200,[{**x,"available":x["physical"]-x["reserved"]} for x in db["lots"] if x["verified"]])
+   if path=="/inventory/pending":
+    a=self.actor(db)
+    if not a or a["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    return self.send(200,[{**x,"available":0} for x in db["lots"] if not x.get("verified")])
    if path=="/requests": return self.send(200,db["requests"])
    if path=="/pickups/available": return self.send(200,[t for t in db["tasks"] if t["status"]=="AVAILABLE"])
    if path=="/pickups/mine":

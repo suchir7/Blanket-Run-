@@ -57,6 +57,19 @@ class BlanketRunAPITest(unittest.TestCase):
         self.assertTrue(verified["verified"])
         self.assertEqual(verified["physical"], 10)
 
+    def test_coordinator_lists_and_verifies_pending_lots(self):
+        status, lot = self.request("POST", "/donations/register", {
+            "item": "jackets", "quantity": 8, "centre": "Pending Centre"
+        })
+        self.assertEqual(status, 201)
+        status, pending = self.request("GET", "/inventory/pending", None, "coord-01")
+        self.assertEqual(status, 200)
+        self.assertIn(lot["id"], [item["id"] for item in pending])
+        status, verified = self.request("POST", f"/donations/{lot['id']}/verify", {"quantity": 7})
+        self.assertEqual(status, 200)
+        self.assertTrue(verified["verified"])
+        self.assertEqual(verified["physical"], 7)
+
     def test_deterministic_matches(self):
         status, result = self.request("GET", "/requests/req-01/matches")
         self.assertEqual(status, 200)
