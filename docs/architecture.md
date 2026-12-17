@@ -21,5 +21,11 @@ The adapter currently demonstrates:
 - canonical pickup/delivery state routes, cancellation, in-transit redirect, and physical re-verification for returns;
 - and a deterministic `/ai/parse-request` fallback that never writes requests directly.
 
+## Local correctness boundaries
+
+The local adapter uses a process lock and persistent JSON file for development. It is not a production DynamoDB implementation and should not be treated as evidence of distributed atomicity. Production AWS deployment will require DynamoDB transactions/conditional writes and an independently deployable Lambda/API implementation.
+
+The local API enforces demo role checks and shelter ownership for shelter request reads/updates. Shelter receipt confirmation accepts an actual received quantity and records discrepancies against the delivered quantity.
+
 ## AWS account and cost gate
 No AWS resource has been created. Before deployment, inspect configured region, account permissions, credits/billing, and costs for Amplify, API Gateway, Lambda, and DynamoDB. Do not provision paid resources until this check is complete.

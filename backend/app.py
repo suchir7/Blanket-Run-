@@ -48,7 +48,11 @@ class API(BaseHTTPRequestHandler):
     a=self.actor(db)
     if not a or a["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
     return self.send(200,[{**x,"available":0} for x in db["lots"] if not x.get("verified")])
-   if path=="/requests": return self.send(200,db["requests"])
+   if path=="/requests":
+    a=self.actor(db)
+    if not a: return self.send(401,{"error":"Unknown demo identity"})
+    if a["role"]=="shelter": return self.send(200,[r for r in db["requests"] if r["shelter"]==a["name"]])
+    return self.send(200,db["requests"])
    if path=="/pickups/available": return self.send(200,[t for t in db["tasks"] if t["status"]=="AVAILABLE"])
    if path=="/pickups/mine":
     a=self.actor(db); return self.send(200,[t for t in db["tasks"] if a and t.get("volunteer")==a["id"]])
@@ -84,6 +88,7 @@ class API(BaseHTTPRequestHandler):
     if actor["role"] not in ("shelter","coordinator"): return self.send(403,{"error":"Shelter or coordinator access required"})
     try: qty=int(data.get("quantity",0)); item=data.get("item"); shelter=data.get("shelter",actor["name"] if actor["role"]=="shelter" else "")
     except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
+    if actor["role"]=="shelter": shelter=actor["name"]
     if qty<1 or item not in ("blankets","jackets") or not shelter: return self.send(422,{"error":"Shelter, item and positive quantity are required"})
     r={"id":"req-"+uuid.uuid4().hex[:8],"shelter":shelter,"item":item,"quantity":qty,"urgency":data.get("urgency","Normal"),"needBy":data.get("needBy",""),"version":1,"accepted":0,"inTransit":0,"reserved":0,"allocated":0}; db["requests"].append(r); self.event(db,"REQUEST_CREATED",r["id"],qty); save(db); return self.send(201,r)
    if path=="/ai/parse-request":
@@ -164,7 +169,12 @@ class API(BaseHTTPRequestHandler):
     if req["shelter"]!=actor["name"]: return self.send(403,{"error":"This delivery belongs to another shelter"})
     if task["status"]=="CONFIRMED": return self.send(200,task)
     if task["status"]!="DELIVERED": return self.send(409,{"error":"Delivery has not arrived yet"})
-    req["delivered"]-=task["quantity"]; req["accepted"]+=task["quantity"]; task["status"]="CONFIRMED"; self.event(db,"DELIVERY_CONFIRMED",tid,task["quantity"]); save(db); return self.send(200,task)
+    try: confirmed_qty=int(data.get("quantity",task["quantity"]))
+    except (ValueError,TypeError): return self.send(400,{"error":"Confirmed quantity must be a whole number"})
+    if confirmed_qty<0 or confirmed_qty>task["quantity"]: return self.send(422,{"error":"Confirmed quantity must be between zero and delivered quantity"})
+    req["delivered"]-=task["quantity"]; req["accepted"]+=confirmed_qty
+    task["status"]="CONFIRMED"; task["confirmedQuantity"]=confirmed_qty; task["discrepancy"]=task["quantity"]-confirmed_qty
+    self.event(db,"DELIVERY_CONFIRMED",tid,confirmed_qty,{"delivered":task["quantity"],"discrepancy":task["quantity"]-confirmed_qty}); save(db); return self.send(200,task)
    if path.startswith("/pickups/") and path.endswith("/cancel"):
     tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
     if not task: return self.send(404,{"error":"Pickup task not found"})
@@ -182,6 +192,8 @@ class API(BaseHTTPRequestHandler):
     if task["status"]!="IN_TRANSIT": return self.send(409,{"error":"Only in-transit deliveries can be redirected"})
     target=next((r for r in db["requests"] if r["id"]==data.get("requestId")),None)
     if not target or target["item"]!=task["item"]: return self.send(422,{"error":"Choose a target request for the same item"})
+    target_remaining=max(0,target["quantity"]-target["accepted"]-target["inTransit"]-target["reserved"]-target.get("delivered",0))
+    if target_remaining<task["quantity"]: return self.send(409,{"error":"Redirect exceeds the target request's remaining need"})
     old=next(r for r in db["requests"] if r["id"]==task["requestId"])
     old["inTransit"]-=task["quantity"]; target["inTransit"]+=task["quantity"]
     task["redirectHistory"]=task.get("redirectHistory",[])+[{"fromRequestId":task["requestId"],"toRequestId":target["id"],"at":now()}]
@@ -245,6 +257,7 @@ class API(BaseHTTPRequestHandler):
     if actor["role"] not in ("shelter","coordinator"): return self.send(403,{"error":"Shelter or coordinator access required"})
     req=next((r for r in db["requests"] if r["id"]==path.split("/")[2]),None)
     if not req: return self.send(404,{"error":"Request not found"})
+    if actor["role"]=="shelter" and req["shelter"]!=actor["name"]: return self.send(403,{"error":"This request belongs to another shelter"})
     if data.get("expectedVersion")!=req["version"]: return self.send(409,{"error":"Request changed since you opened it. Refresh and try again.","currentVersion":req["version"]})
     committed=req["accepted"]+req["inTransit"]
     req["quantity"]=int(data.get("quantity",req["quantity"]))

@@ -23,7 +23,7 @@ Run the focused backend API tests from the `backend` folder:
 python -m unittest -v test_app.py
 ```
 
-The tests cover register-then-verify and pending donation lots, deterministic request matches, 50-way pickup claim concurrency, shelter receipt confirmation, cancellation, canonical pickup/delivery states, redirect/return handling, and deterministic AI request parsing.
+The tests cover register-then-verify and pending donation lots, deterministic request matches, 50-way pickup claim concurrency, shelter receipt confirmation (including partial quantities), cancellation, canonical pickup/delivery states, redirect/return handling, shelter authorization, stale versions, and deterministic AI request parsing.
 
 In `frontend`, run `npm run build` to type-check and build the production bundle.
 
@@ -51,6 +51,8 @@ Demo identities are development-only and must not be described as production aut
 - [x] Cancellation, redirect, return, and re-verification lot flows.
 - [x] Deterministic AI request parsing fallback with human review.
 - [x] Focused backend acceptance tests and frontend production build.
+- [x] Local font stacks; no external font request dependency.
+- [x] Desktop and mobile layouts checked for horizontal overflow.
 - [ ] Physical desktop/mobile user acceptance review.
 - [ ] Demo video and event submission disclosures.
 

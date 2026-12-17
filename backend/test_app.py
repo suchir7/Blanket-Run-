@@ -112,9 +112,18 @@ class BlanketRunAPITest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(task["id"], [item["id"] for item in pending])
 
-        status, confirmed = self.request("POST", f"/deliveries/{task['id']}/confirm", None, "shelter-01")
+        status, confirmed = self.request("POST", f"/deliveries/{task['id']}/confirm", {"quantity": 15}, "shelter-01")
         self.assertEqual(status, 200)
         self.assertEqual(confirmed["status"], "CONFIRMED")
+        self.assertEqual(confirmed["confirmedQuantity"], 15)
+        self.assertEqual(confirmed["discrepancy"], 5)
+
+    def test_shelter_cannot_edit_another_shelters_request(self):
+        status, _ = self.request("PATCH", "/requests/req-02", {
+            "expectedVersion": 1,
+            "quantity": 20
+        }, "shelter-01")
+        self.assertEqual(status, 403)
 
     def test_cancel_releases_reserved_stock_once(self):
         status, task = self.request("POST", "/pickups/task-01/cancel", None, "coord-01")
