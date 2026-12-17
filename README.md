@@ -15,6 +15,18 @@ Requirements: Node.js 20+, npm, Python 3.11+.
 
 The API persists demo data to `backend/data.json` (ignored by Git). Demo identities are for development only, not authentication.
 
+## Verify the local MVP
+
+Run the focused backend API tests from the `backend` folder:
+
+```powershell
+python -m unittest -v test_app.py
+```
+
+The tests cover the register-then-verify donation flow, deterministic request matches, and 50-way pickup claim concurrency.
+
+In `frontend`, run `npm run build` to type-check and build the production bundle.
+
 ## Architecture target
 
 React + Vite + TypeScript frontend; Python Lambda API; API Gateway; DynamoDB; Amplify hosting. Backend operations own authorization, inventory invariants, request versions, allocation and pickup claim conditions. See `docs/architecture.md`.

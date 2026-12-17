@@ -12,5 +12,12 @@ Blanket Run coordinates verified blanket and jacket inventory, shelter requests,
 ## Local development
 The local backend is a development adapter with persistent JSON storage, for fast functional iteration without AWS access. It is not the production data store and demo identity selection is not production authentication. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
 
+The adapter currently demonstrates:
+- register-then-verify donation lots;
+- deterministic, distance-aware request matches;
+- versioned shelter request edits;
+- atomic-in-process allocation and pickup claims;
+- and coordinator resolution of request changes with committed deliveries.
+
 ## AWS account and cost gate
 No AWS resource has been created. Before deployment, inspect configured region, account permissions, credits/billing, and costs for Amplify, API Gateway, Lambda, and DynamoDB. Do not provision paid resources until this check is complete.
