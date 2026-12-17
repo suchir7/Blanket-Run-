@@ -1,0 +1,16 @@
+# Architecture and implementation notes
+
+## Product boundaries
+Blanket Run coordinates verified blanket and jacket inventory, shelter requests, coordinator allocations, volunteer pickup and delivery, and safe reconciliation of changed shelter needs. Demo data is synthetic.
+
+## Target AWS architecture
+- Amplify hosts the responsive React application.
+- API Gateway exposes a modular Python Lambda API.
+- DynamoDB stores inventory lots, versioned shelter requests, allocations, pickup tasks, deliveries, and audit events.
+- State-changing operations validate actor and role server-side. Inventory allocation uses DynamoDB transactions; pickup claims use a conditional write on the authoritative task item.
+
+## Local development
+The local backend is a development adapter with persistent JSON storage, for fast functional iteration without AWS access. It is not the production data store and demo identity selection is not production authentication. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
+
+## AWS account and cost gate
+No AWS resource has been created. Before deployment, inspect configured region, account permissions, credits/billing, and costs for Amplify, API Gateway, Lambda, and DynamoDB. Do not provision paid resources until this check is complete.
