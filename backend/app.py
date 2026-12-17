@@ -1,0 +1,146 @@
+"""Local development API for Blanket Run. Replace repository adapter with DynamoDB for AWS."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+import json, threading, uuid
+from datetime import datetime, timezone
+
+ROOT = Path(__file__).parent
+DATA = ROOT / "data.json"
+LOCK = threading.RLock()
+SEED = {
+ "users": [{"id":"coord-01","name":"Maya Chen","role":"coordinator"},{"id":"vol-01","name":"Arjun Rao","role":"volunteer"},{"id":"vol-02","name":"Leah Kim","role":"volunteer"},{"id":"shelter-01","name":"Harbor House","role":"shelter"}],
+ "lots": [
+  {"id":"lot-01","centre":"Northside Collection Hub","item":"blankets","physical":84,"reserved":20,"condition":"Excellent","verified":True},
+  {"id":"lot-02","centre":"Northside Collection Hub","item":"jackets","physical":42,"reserved":10,"condition":"Good","verified":True},
+  {"id":"lot-03","centre":"Riverside Community Hall","item":"blankets","physical":56,"reserved":0,"condition":"Good","verified":True},
+  {"id":"lot-04","centre":"Riverside Community Hall","item":"jackets","physical":28,"reserved":0,"condition":"Excellent","verified":True}],
+ "requests": [
+  {"id":"req-01","shelter":"Harbor House","item":"blankets","quantity":40,"urgency":"Urgent","needBy":"2026-12-18","version":1,"accepted":0,"inTransit":0,"reserved":20,"allocated":20},
+  {"id":"req-02","shelter":"St. Anne's Family Shelter","item":"jackets","quantity":24,"urgency":"High","needBy":"2026-12-19","version":1,"accepted":0,"inTransit":0,"reserved":0,"allocated":0},
+  {"id":"req-03","shelter":"Sunrise Warming Center","item":"blankets","quantity":60,"urgency":"Normal","needBy":"2026-12-22","version":1,"accepted":0,"inTransit":0,"reserved":0,"allocated":0}],
+ "tasks": [{"id":"task-01","requestId":"req-01","shelter":"Harbor House","centre":"Northside Collection Hub","item":"blankets","quantity":20,"status":"AVAILABLE","volunteer":None,"version":1}], "events": []}
+
+def now(): return datetime.now(timezone.utc).isoformat()
+def load():
+ if DATA.exists():
+  try: return json.loads(DATA.read_text(encoding="utf-8"))
+  except (ValueError,OSError): pass
+ return json.loads(json.dumps(SEED))
+def save(db): DATA.write_text(json.dumps(db,indent=2),encoding="utf-8")
+class API(BaseHTTPRequestHandler):
+ def log_message(self, fmt,*args): print("%s %s"%(self.log_date_time_string(),fmt%args))
+ def send(self,status,obj):
+  raw=json.dumps(obj).encode(); self.send_response(status); self.send_header("Content-Type","application/json"); self.send_header("Access-Control-Allow-Origin","*"); self.send_header("Access-Control-Allow-Headers","Content-Type,X-Demo-User"); self.send_header("Access-Control-Allow-Methods","GET,POST,PATCH,OPTIONS"); self.end_headers(); self.wfile.write(raw)
+ def body(self):
+  try: return json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
+  except (ValueError,TypeError): raise ValueError("Request body must be valid JSON")
+ def actor(self,db):
+  uid=self.headers.get("X-Demo-User","coord-01"); return next((u for u in db["users"] if u["id"]==uid),None)
+ def event(self,db,typ,eid,qty=0,meta=None): db["events"].insert(0,{"id":str(uuid.uuid4()),"type":typ,"entityId":eid,"quantity":qty,"at":now(),"metadata":meta or {}})
+ def do_OPTIONS(self): self.send(204,{})
+ def do_GET(self):
+  with LOCK:
+   db=load(); path=urlparse(self.path).path
+   if path=="/health": return self.send(200,{"ok":True,"mode":"local-development"})
+   if path=="/inventory": return self.send(200,[{**x,"available":x["physical"]-x["reserved"]} for x in db["lots"] if x["verified"]])
+   if path=="/requests": return self.send(200,db["requests"])
+   if path=="/pickups/available": return self.send(200,[t for t in db["tasks"] if t["status"]=="AVAILABLE"])
+   if path=="/pickups/mine":
+    a=self.actor(db); return self.send(200,[t for t in db["tasks"] if a and t.get("volunteer")==a["id"]])
+   if path=="/events": return self.send(200,db["events"][:50])
+   if path=="/deliveries/pending":
+    a=self.actor(db); return self.send(200,[t for t in db["tasks"] if t["status"]=="DELIVERED" and a and any(r["id"]==t["requestId"] and r["shelter"]==a["name"] for r in db["requests"])])
+   if path=="/dashboard/summary":
+    lots=[x for x in db["lots"] if x["verified"]]; tasks=db["tasks"]
+    return self.send(200,{"blankets":sum(x["physical"] for x in lots if x["item"]=="blankets"),"jackets":sum(x["physical"] for x in lots if x["item"]=="jackets"),"available":sum(x["physical"]-x["reserved"] for x in lots),"reserved":sum(x["reserved"] for x in lots),"urgent":sum(1 for r in db["requests"] if r["urgency"] in ("Urgent","High") and r["quantity"]>r["accepted"]+r["inTransit"]),"activeRequests":len(db["requests"]),"availableTasks":sum(t["status"]=="AVAILABLE" for t in tasks),"claimedTasks":sum(t["status"]=="CLAIMED" for t in tasks),"inTransit":sum(t["status"]=="IN_TRANSIT" for t in tasks),"conflicts":sum(1 for r in db["requests"] if r.get("conflict"))})
+   if path=="/ledger/verify":
+    rows=[{"lotId":x["id"],"balanced":x["available"]==x["physical"]-x["reserved"],"available":x["available"],"expected":x["physical"]-x["reserved"]} for x in ({**l,"available":l["physical"]-l["reserved"]} for l in db["lots"])]
+    return self.send(200,{"balanced":all(x["balanced"] for x in rows),"lots":rows,"checkedAt":now()})
+   return self.send(404,{"error":"Endpoint not found"})
+ def do_POST(self):
+  with LOCK:
+   try: data=self.body()
+   except ValueError as e: return self.send(400,{"error":str(e)})
+   db=load(); actor=self.actor(db); path=urlparse(self.path).path
+   if not actor: return self.send(401,{"error":"Unknown demo identity"})
+   if path=="/requests":
+    if actor["role"] not in ("shelter","coordinator"): return self.send(403,{"error":"Shelter or coordinator access required"})
+    try: qty=int(data.get("quantity",0)); item=data.get("item"); shelter=data.get("shelter",actor["name"] if actor["role"]=="shelter" else "")
+    except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
+    if qty<1 or item not in ("blankets","jackets") or not shelter: return self.send(422,{"error":"Shelter, item and positive quantity are required"})
+    r={"id":"req-"+uuid.uuid4().hex[:8],"shelter":shelter,"item":item,"quantity":qty,"urgency":data.get("urgency","Normal"),"needBy":data.get("needBy",""),"version":1,"accepted":0,"inTransit":0,"reserved":0,"allocated":0}; db["requests"].append(r); self.event(db,"REQUEST_CREATED",r["id"],qty); save(db); return self.send(201,r)
+   if path=="/donations/verify":
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    try: qty=int(data.get("quantity",0))
+    except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
+    if qty<1 or data.get("item") not in ("blankets","jackets"): return self.send(422,{"error":"Choose a supported item and a positive verified quantity"})
+    lot={"id":"lot-"+uuid.uuid4().hex[:8],"centre":data.get("centre","Northside Collection Hub"),"item":data["item"],"physical":qty,"reserved":0,"condition":data.get("condition","Good"),"verified":True}; db["lots"].append(lot); self.event(db,"DONATION_VERIFIED",lot["id"],qty); save(db); return self.send(201,lot)
+   if path.startswith("/requests/") and path.endswith("/allocate"):
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    rid=path.split("/")[2]; req=next((r for r in db["requests"] if r["id"]==rid),None)
+    if not req: return self.send(404,{"error":"Request not found"})
+    lot=next((l for l in db["lots"] if l["id"]==data.get("lotId") and l["verified"]),None)
+    try: qty=int(data.get("quantity",0))
+    except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
+    if not lot or qty<1 or lot["item"]!=req["item"]: return self.send(422,{"error":"Choose a verified lot of the requested item and a positive quantity"})
+    if lot["physical"]-lot["reserved"]<qty: return self.send(409,{"error":"Not enough available stock at this collection point"})
+    if req["quantity"]-req["accepted"]-req["inTransit"]-req["reserved"]<qty: return self.send(409,{"error":"Allocation exceeds the shelter's remaining need"})
+    lot["reserved"]+=qty; req["reserved"]+=qty; req["allocated"]+=qty; task={"id":"task-"+uuid.uuid4().hex[:8],"requestId":rid,"shelter":req["shelter"],"centre":lot["centre"],"item":req["item"],"quantity":qty,"status":"AVAILABLE","volunteer":None,"version":1}; db["tasks"].append(task); self.event(db,"STOCK_RESERVED",lot["id"],qty,{"requestId":rid,"taskId":task["id"]}); save(db); return self.send(201,task)
+   if path.startswith("/pickups/") and path.endswith("/claim"):
+    if actor["role"]!="volunteer": return self.send(403,{"error":"Volunteer access required"})
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Pickup task not found"})
+    if task["status"]=="CLAIMED" and task.get("volunteer")==actor["id"]: return self.send(200,task)
+    if task["status"]!="AVAILABLE": return self.send(409,{"error":"This pickup was already claimed by another volunteer"})
+    task.update({"status":"CLAIMED","volunteer":actor["id"],"claimedAt":now(),"version":task["version"]+1}); self.event(db,"PICKUP_CLAIMED",tid,task["quantity"],{"volunteer":actor["id"]}); save(db); return self.send(200,task)
+   if path.startswith("/deliveries/") and path.endswith("/confirm"):
+    if actor["role"]!="shelter": return self.send(403,{"error":"Shelter access required"})
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Delivery not found"})
+    req=next(r for r in db["requests"] if r["id"]==task["requestId"])
+    if req["shelter"]!=actor["name"]: return self.send(403,{"error":"This delivery belongs to another shelter"})
+    if task["status"]=="CONFIRMED": return self.send(200,task)
+    if task["status"]!="DELIVERED": return self.send(409,{"error":"Delivery has not arrived yet"})
+    req["delivered"]-=task["quantity"]; req["accepted"]+=task["quantity"]; task["status"]="CONFIRMED"; self.event(db,"DELIVERY_CONFIRMED",tid,task["quantity"]); save(db); return self.send(200,task)
+   if path.startswith("/pickups/") and path.endswith("/advance"):
+    if actor["role"]!="volunteer": return self.send(403,{"error":"Volunteer access required"})
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Pickup task not found"})
+    if task.get("volunteer")!=actor["id"]: return self.send(403,{"error":"This task is assigned to another volunteer"})
+    nxt={"CLAIMED":"PICKED_UP","PICKED_UP":"IN_TRANSIT","IN_TRANSIT":"DELIVERED"}.get(task["status"])
+    if not nxt: return self.send(409,{"error":"Task cannot advance from its current state"})
+    task["status"]=nxt; task["version"]+=1
+    if nxt=="PICKED_UP":
+     lot=next((l for l in db["lots"] if l["centre"]==task["centre"] and l["item"]==task["item"] and l["reserved"]>=task["quantity"]),None)
+     if not lot: return self.send(409,{"error":"Reserved lot no longer matches pickup"})
+     lot["reserved"]-=task["quantity"]; lot["physical"]-=task["quantity"]
+     req=next(r for r in db["requests"] if r["id"]==task["requestId"]); req["reserved"]-=task["quantity"]; req["inTransit"]+=task["quantity"]
+    if nxt=="DELIVERED":
+     req=next(r for r in db["requests"] if r["id"]==task["requestId"]); req["inTransit"]-=task["quantity"]; req.setdefault("delivered",0); req["delivered"]+=task["quantity"]
+    self.event(db,nxt,tid,task["quantity"]); save(db); return self.send(200,task)
+   return self.send(404,{"error":"Endpoint not found"})
+ def do_PATCH(self):
+  with LOCK:
+   try: data=self.body()
+   except ValueError as e: return self.send(400,{"error":str(e)})
+   db=load(); actor=self.actor(db); path=urlparse(self.path).path
+   if not actor: return self.send(401,{"error":"Unknown demo identity"})
+   if path.startswith("/requests/"):
+    if actor["role"] not in ("shelter","coordinator"): return self.send(403,{"error":"Shelter or coordinator access required"})
+    req=next((r for r in db["requests"] if r["id"]==path.split("/")[2]),None)
+    if not req: return self.send(404,{"error":"Request not found"})
+    if data.get("expectedVersion")!=req["version"]: return self.send(409,{"error":"Request changed since you opened it. Refresh and try again.","currentVersion":req["version"]})
+    committed=req["accepted"]+req["inTransit"]
+    req["quantity"]=int(data.get("quantity",req["quantity"]))
+    if req["quantity"]<1: return self.send(422,{"error":"Requested quantity must be positive"})
+    req["urgency"]=data.get("urgency",req["urgency"]); req["needBy"]=data.get("needBy",req["needBy"]); req["version"]+=1
+    req["conflict"]=committed>req["quantity"]
+    req["surplus"]=max(0,committed-req["quantity"])
+    self.event(db,"REQUEST_UPDATED",req["id"],req["quantity"],{"version":req["version"],"committed":committed}); save(db); return self.send(200,{**req,"committed":committed,"surplus":max(0,committed-req["quantity"])})
+   return self.send(404,{"error":"Endpoint not found"})
+
+def main():
+ print("Blanket Run local API at http://localhost:8000 (demo mode)")
+ ThreadingHTTPServer(("127.0.0.1",8000),API).serve_forever()
+if __name__=="__main__": main()
