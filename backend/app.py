@@ -57,6 +57,18 @@ class API(BaseHTTPRequestHandler):
    if path=="/ledger/verify":
     rows=[{"lotId":x["id"],"balanced":x["available"]==x["physical"]-x["reserved"],"available":x["available"],"expected":x["physical"]-x["reserved"]} for x in ({**l,"available":l["physical"]-l["reserved"]} for l in db["lots"])]
     return self.send(200,{"balanced":all(x["balanced"] for x in rows),"lots":rows,"checkedAt":now()})
+   if path.startswith("/requests/") and path.endswith("/matches"):
+    rid=path.split("/")[2]; req=next((r for r in db["requests"] if r["id"]==rid),None)
+    if not req: return self.send(404,{"error":"Request not found"})
+    distances={"Northside Collection Hub":2.4,"Riverside Community Hall":5.8}
+    matches=[]
+    for lot in db["lots"]:
+     if lot["verified"] and lot["item"]==req["item"]:
+      available=lot["physical"]-lot["reserved"]
+      if available>0:
+       matches.append({"lotId":lot["id"],"centre":lot["centre"],"item":lot["item"],"available":available,"distanceKm":distances.get(lot["centre"],8.0)})
+    matches.sort(key=lambda m:(m["distanceKm"],-m["available"]))
+    return self.send(200,{"requestId":rid,"matches":matches})
    return self.send(404,{"error":"Endpoint not found"})
  def do_POST(self):
   with LOCK:
@@ -76,6 +88,22 @@ class API(BaseHTTPRequestHandler):
     except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
     if qty<1 or data.get("item") not in ("blankets","jackets"): return self.send(422,{"error":"Choose a supported item and a positive verified quantity"})
     lot={"id":"lot-"+uuid.uuid4().hex[:8],"centre":data.get("centre","Northside Collection Hub"),"item":data["item"],"physical":qty,"reserved":0,"condition":data.get("condition","Good"),"verified":True}; db["lots"].append(lot); self.event(db,"DONATION_VERIFIED",lot["id"],qty); save(db); return self.send(201,lot)
+   if path=="/donations/register":
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    try: qty=int(data.get("quantity",0))
+    except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
+    if qty<1 or data.get("item") not in ("blankets","jackets"): return self.send(422,{"error":"Choose a supported item and a positive quantity"})
+    lot={"id":"lot-"+uuid.uuid4().hex[:8],"centre":data.get("centre","Northside Collection Hub"),"item":data["item"],"physical":qty,"reserved":0,"condition":data.get("condition","Good"),"verified":False,"status":"PENDING_VERIFICATION"}; db["lots"].append(lot); self.event(db,"DONATION_REGISTERED",lot["id"],qty); save(db); return self.send(201,lot)
+   if path.startswith("/donations/") and path.endswith("/verify"):
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    lid=path.split("/")[2]; lot=next((l for l in db["lots"] if l["id"]==lid),None)
+    if not lot: return self.send(404,{"error":"Donation lot not found"})
+    if lot.get("verified"): return self.send(200,lot)
+    try: verified_qty=int(data.get("quantity",lot["physical"]))
+    except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
+    if verified_qty<1: return self.send(422,{"error":"Verified quantity must be positive"})
+    lot["physical"]=verified_qty; lot["verified"]=True; lot["status"]="VERIFIED"; lot["verifiedAt"]=now(); lot["verifiedBy"]=actor["id"]
+    self.event(db,"DONATION_VERIFIED",lot["id"],verified_qty); save(db); return self.send(200,lot)
    if path.startswith("/requests/") and path.endswith("/allocate"):
     if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
     rid=path.split("/")[2]; req=next((r for r in db["requests"] if r["id"]==rid),None)
@@ -87,6 +115,16 @@ class API(BaseHTTPRequestHandler):
     if lot["physical"]-lot["reserved"]<qty: return self.send(409,{"error":"Not enough available stock at this collection point"})
     if req["quantity"]-req["accepted"]-req["inTransit"]-req["reserved"]<qty: return self.send(409,{"error":"Allocation exceeds the shelter's remaining need"})
     lot["reserved"]+=qty; req["reserved"]+=qty; req["allocated"]+=qty; task={"id":"task-"+uuid.uuid4().hex[:8],"requestId":rid,"shelter":req["shelter"],"centre":lot["centre"],"item":req["item"],"quantity":qty,"status":"AVAILABLE","volunteer":None,"version":1}; db["tasks"].append(task); self.event(db,"STOCK_RESERVED",lot["id"],qty,{"requestId":rid,"taskId":task["id"]}); save(db); return self.send(201,task)
+   if path.startswith("/requests/") and path.endswith("/resolve"):
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    rid=path.split("/")[2]; req=next((r for r in db["requests"] if r["id"]==rid),None)
+    if not req: return self.send(404,{"error":"Request not found"})
+    option=data.get("option")
+    if option!="complete": return self.send(422,{"error":"Supported resolution option: complete"})
+    committed=req.get("accepted",0)+req.get("inTransit",0)
+    req["conflict"]=False; req["resolvedAt"]=now(); req["resolution"]="complete"
+    req["surplus"]=max(0,committed-req["quantity"])
+    self.event(db,"REQUEST_CONFLICT_RESOLVED",rid,req["quantity"],{"option":"complete","committed":committed}); save(db); return self.send(200,req)
    if path.startswith("/pickups/") and path.endswith("/claim"):
     if actor["role"]!="volunteer": return self.send(403,{"error":"Volunteer access required"})
     tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
