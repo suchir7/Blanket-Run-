@@ -82,6 +82,26 @@ class API(BaseHTTPRequestHandler):
     except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
     if qty<1 or item not in ("blankets","jackets") or not shelter: return self.send(422,{"error":"Shelter, item and positive quantity are required"})
     r={"id":"req-"+uuid.uuid4().hex[:8],"shelter":shelter,"item":item,"quantity":qty,"urgency":data.get("urgency","Normal"),"needBy":data.get("needBy",""),"version":1,"accepted":0,"inTransit":0,"reserved":0,"allocated":0}; db["requests"].append(r); self.event(db,"REQUEST_CREATED",r["id"],qty); save(db); return self.send(201,r)
+   if path=="/ai/parse-request":
+    text=str(data.get("text","")).strip()
+    if not text: return self.send(422,{"error":"Request text is required"})
+    import re
+    quantities=[int(value) for value in re.findall(r"\b(\d+)\b",text)]
+    items=[]
+    blankets=re.search(r"\b(blankets?|duvet)\b",text,re.I)
+    jackets=re.search(r"\b(jackets?|coats?)\b",text,re.I)
+    if blankets: items.append({"itemType":"BLANKET","quantity":quantities[0] if quantities else None})
+    if jackets:
+     jacket_qty=quantities[1] if len(quantities)>1 else (quantities[0] if not blankets and quantities else None)
+     items.append({"itemType":"JACKET","quantity":jacket_qty})
+    urgency="URGENT" if re.search(r"\burgent|critical|tonight|tomorrow\b",text,re.I) else "NORMAL"
+    return self.send(200,{"items":items,"deadlineText":None,"prioritySuggestion":urgency,"needsConfirmation":True,"sourceText":text,"mode":"deterministic-fallback"})
+   if path=="/donations":
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    try: qty=int(data.get("quantity",0))
+    except (ValueError,TypeError): return self.send(400,{"error":"Quantity must be a whole number"})
+    if qty<1 or data.get("item") not in ("blankets","jackets"): return self.send(422,{"error":"Choose a supported item and a positive quantity"})
+    lot={"id":"lot-"+uuid.uuid4().hex[:8],"centre":data.get("centre","Northside Collection Hub"),"item":data["item"],"physical":qty,"reserved":0,"condition":data.get("condition","Good"),"verified":False,"status":"PENDING_VERIFICATION"}; db["lots"].append(lot); self.event(db,"DONATION_REGISTERED",lot["id"],qty); save(db); return self.send(201,lot)
    if path=="/donations/verify":
     if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
     try: qty=int(data.get("quantity",0))
@@ -141,6 +161,59 @@ class API(BaseHTTPRequestHandler):
     if task["status"]=="CONFIRMED": return self.send(200,task)
     if task["status"]!="DELIVERED": return self.send(409,{"error":"Delivery has not arrived yet"})
     req["delivered"]-=task["quantity"]; req["accepted"]+=task["quantity"]; task["status"]="CONFIRMED"; self.event(db,"DELIVERY_CONFIRMED",tid,task["quantity"]); save(db); return self.send(200,task)
+   if path.startswith("/pickups/") and path.endswith("/cancel"):
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Pickup task not found"})
+    if task["status"] not in ("AVAILABLE","CLAIMED"): return self.send(409,{"error":"Only available or claimed pickups can be cancelled"})
+    if actor["role"]=="volunteer" and task.get("volunteer")!=actor["id"]: return self.send(403,{"error":"This task is assigned to another volunteer"})
+    if actor["role"] not in ("coordinator","volunteer"): return self.send(403,{"error":"Coordinator or assigned volunteer access required"})
+    lot=next((l for l in db["lots"] if l["centre"]==task["centre"] and l["item"]==task["item"] and l["reserved"]>=task["quantity"]),None)
+    if not lot: return self.send(409,{"error":"Reserved stock no longer matches this pickup"})
+    lot["reserved"]-=task["quantity"]; req=next(r for r in db["requests"] if r["id"]==task["requestId"]); req["reserved"]-=task["quantity"]
+    task["status"]="CANCELLED"; task["cancelledAt"]=now(); task["cancelledBy"]=actor["id"]; self.event(db,"PICKUP_CANCELLED",tid,task["quantity"]); save(db); return self.send(200,task)
+   if path.startswith("/deliveries/") and path.endswith("/redirect"):
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Delivery not found"})
+    if task["status"]!="IN_TRANSIT": return self.send(409,{"error":"Only in-transit deliveries can be redirected"})
+    target=next((r for r in db["requests"] if r["id"]==data.get("requestId")),None)
+    if not target or target["item"]!=task["item"]: return self.send(422,{"error":"Choose a target request for the same item"})
+    old=next(r for r in db["requests"] if r["id"]==task["requestId"])
+    old["inTransit"]-=task["quantity"]; target["inTransit"]+=task["quantity"]
+    task["redirectHistory"]=task.get("redirectHistory",[])+[{"fromRequestId":task["requestId"],"toRequestId":target["id"],"at":now()}]
+    task["requestId"]=target["id"]; task["shelter"]=target["shelter"]; task["status"]="IN_TRANSIT"; task["redirectedAt"]=now()
+    self.event(db,"DELIVERY_REDIRECTED",tid,task["quantity"],{"targetRequestId":target["id"]}); save(db); return self.send(200,task)
+   if path.startswith("/deliveries/") and path.endswith("/return"):
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Delivery not found"})
+    if task["status"]!="IN_TRANSIT": return self.send(409,{"error":"Only in-transit deliveries can be returned"})
+    req=next(r for r in db["requests"] if r["id"]==task["requestId"]); req["inTransit"]-=task["quantity"]
+    task["status"]="RETURNED"; task["returnedAt"]=now()
+    returned_lot={"id":"lot-"+uuid.uuid4().hex[:8],"centre":"Returned goods - awaiting verification","item":task["item"],"physical":task["quantity"],"reserved":0,"condition":"Unverified","verified":False,"status":"PENDING_VERIFICATION","sourceTaskId":tid}; db["lots"].append(returned_lot)
+    self.event(db,"DELIVERY_RETURNED",tid,task["quantity"],{"lotId":returned_lot["id"]}); save(db); return self.send(200,{"task":task,"returnLot":returned_lot})
+   if path.startswith("/pickups/") and path.endswith("/pickup"):
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Pickup task not found"})
+    if actor["role"]!="volunteer" or task.get("volunteer")!=actor["id"]: return self.send(403,{"error":"This task is assigned to another volunteer"})
+    if task["status"]!="CLAIMED": return self.send(409,{"error":"Pickup must be claimed before physical pickup"})
+    lot=next((l for l in db["lots"] if l["centre"]==task["centre"] and l["item"]==task["item"] and l["reserved"]>=task["quantity"]),None)
+    if not lot: return self.send(409,{"error":"Reserved lot no longer matches pickup"})
+    lot["reserved"]-=task["quantity"]; lot["physical"]-=task["quantity"]; req=next(r for r in db["requests"] if r["id"]==task["requestId"]); req["reserved"]-=task["quantity"]; req["inTransit"]+=task["quantity"]
+    task["status"]="PICKED_UP"; task["version"]+=1; self.event(db,"PICKED_UP",tid,task["quantity"]); save(db); return self.send(200,task)
+   if path.startswith("/deliveries/") and path.endswith("/transit"):
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Delivery not found"})
+    if actor["role"]!="volunteer" or task.get("volunteer")!=actor["id"]: return self.send(403,{"error":"This task is assigned to another volunteer"})
+    if task["status"]!="PICKED_UP": return self.send(409,{"error":"Delivery must be picked up first"})
+    task["status"]="IN_TRANSIT"; task["version"]+=1; self.event(db,"IN_TRANSIT",tid,task["quantity"]); save(db); return self.send(200,task)
+   if path.startswith("/deliveries/") and path.endswith("/complete"):
+    tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)
+    if not task: return self.send(404,{"error":"Delivery not found"})
+    if actor["role"]!="volunteer" or task.get("volunteer")!=actor["id"]: return self.send(403,{"error":"This task is assigned to another volunteer"})
+    if task["status"]!="IN_TRANSIT": return self.send(409,{"error":"Delivery must be in transit first"})
+    req=next(r for r in db["requests"] if r["id"]==task["requestId"]); req["inTransit"]-=task["quantity"]; req.setdefault("delivered",0); req["delivered"]+=task["quantity"]
+    task["status"]="DELIVERED"; task["version"]+=1; self.event(db,"DELIVERED",tid,task["quantity"]); save(db); return self.send(200,task)
    if path.startswith("/pickups/") and path.endswith("/advance"):
     if actor["role"]!="volunteer": return self.send(403,{"error":"Volunteer access required"})
     tid=path.split("/")[2]; task=next((t for t in db["tasks"] if t["id"]==tid),None)

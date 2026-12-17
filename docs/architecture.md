@@ -18,6 +18,8 @@ The adapter currently demonstrates:
 - versioned shelter request edits;
 - atomic-in-process allocation and pickup claims;
 - and coordinator resolution of request changes with committed deliveries.
+- canonical pickup/delivery state routes, cancellation, in-transit redirect, and physical re-verification for returns;
+- and a deterministic `/ai/parse-request` fallback that never writes requests directly.
 
 ## AWS account and cost gate
 No AWS resource has been created. Before deployment, inspect configured region, account permissions, credits/billing, and costs for Amplify, API Gateway, Lambda, and DynamoDB. Do not provision paid resources until this check is complete.

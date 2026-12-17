@@ -103,6 +103,48 @@ class BlanketRunAPITest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(confirmed["status"], "CONFIRMED")
 
+    def test_cancel_releases_reserved_stock_once(self):
+        status, task = self.request("POST", "/pickups/task-01/cancel", None, "coord-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(task["status"], "CANCELLED")
+        status, _ = self.request("POST", "/pickups/task-01/cancel", None, "coord-01")
+        self.assertEqual(status, 409)
+
+    def test_canonical_states_redirect_and_return(self):
+        status, task = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, task = self.request("POST", "/pickups/task-01/pickup", None, "vol-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(task["status"], "PICKED_UP")
+        status, task = self.request("POST", "/deliveries/task-01/transit", None, "vol-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(task["status"], "IN_TRANSIT")
+
+        status, target = self.request("POST", "/requests", {
+            "shelter": "Redirect Shelter", "item": "blankets", "quantity": 30,
+            "urgency": "Normal", "needBy": "2026-12-23"
+        }, "coord-01")
+        self.assertEqual(status, 201)
+        status, redirected = self.request("POST", "/deliveries/task-01/redirect", {
+            "requestId": target["id"]
+        }, "coord-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(redirected["requestId"], target["id"])
+
+        status, result = self.request("POST", "/deliveries/task-01/return", None, "coord-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["task"]["status"], "RETURNED")
+        self.assertFalse(result["returnLot"]["verified"])
+
+    def test_deterministic_ai_fallback(self):
+        status, parsed = self.request("POST", "/ai/parse-request", {
+            "text": "We urgently need 40 blankets and 20 jackets for tomorrow."
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(parsed["mode"], "deterministic-fallback")
+        self.assertEqual(parsed["prioritySuggestion"], "URGENT")
+        self.assertEqual({item["itemType"] for item in parsed["items"]}, {"BLANKET", "JACKET"})
+
 
 if __name__ == "__main__":
     unittest.main()

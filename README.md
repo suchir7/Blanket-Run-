@@ -23,7 +23,7 @@ Run the focused backend API tests from the `backend` folder:
 python -m unittest -v test_app.py
 ```
 
-The tests cover the register-then-verify donation flow, deterministic request matches, and 50-way pickup claim concurrency.
+The tests cover register-then-verify donations, deterministic request matches, 50-way pickup claim concurrency, shelter receipt confirmation, cancellation, canonical pickup/delivery states, redirect/return handling, and deterministic AI request parsing.
 
 In `frontend`, run `npm run build` to type-check and build the production bundle.
 
