@@ -12,3 +12,6 @@
 .issue-report textarea{min-height:64px;resize:vertical}
 .issue-note{display:flex;gap:7px;align-items:flex-start;margin:8px 0;padding:9px;border-radius:7px;background:#fff6e8;color:#825c28;font-size:9px;line-height:1.45}
 .issue-note svg{flex:none;margin-top:1px}
+.edit-request{display:inline-flex;align-items:center;justify-content:center;min-height:28px;margin-top:8px;padding:6px 9px;border:1px solid #dfe8df;border-radius:7px;background:#f8faf7;color:var(--green-dark);font-size:9px;font-weight:600;line-height:1.2;transition:background-color .15s ease,border-color .15s ease}
+.edit-request:hover{border-color:#bdd4c0;background:#edf5ee}
+.edit-request:focus-visible{outline:2px solid var(--green);outline-offset:2px}
