@@ -23,9 +23,11 @@ Run the focused backend API tests from the `backend` folder:
 python -m unittest -v test_app.py
 ```
 
-The tests cover register-then-verify and pending donation lots, deterministic request matches, 50-way pickup claim concurrency, shelter receipt confirmation (including partial quantities), cancellation, canonical pickup/delivery states, redirect/return handling, shelter authorization, stale versions, and deterministic AI request parsing.
+The tests cover register-then-verify and pending donation lots, deterministic request matches, 50-way pickup claim concurrency, shelter receipt confirmation (including partial quantities), cancellation, canonical pickup/delivery states, redirect/return handling, shelter authorization, stale versions, coordinator visibility of active pickup states, and deterministic AI request parsing.
 
-The current focused suite contains 13 API tests, including canonical completion/ledger balance and redirect capacity checks.
+The current focused suite contains 14 API tests, including canonical completion/ledger balance and redirect capacity checks.
+
+The coordinator pickup board includes all nonterminal tasks, including claimed and in-transit deliveries; volunteers can browse available pickups and see their claimed tasks on My route.
 
 In `frontend`, run `npm run build` to type-check and build the production bundle.
 

@@ -192,6 +192,24 @@ class BlanketRunAPITest(unittest.TestCase):
         self.assertEqual(result["task"]["status"], "RETURNED")
         self.assertFalse(result["returnLot"]["verified"])
 
+    def test_coordinator_pickup_board_includes_active_and_excludes_terminal_states(self):
+        db = copy.deepcopy(app.SEED)
+        db["tasks"].append({
+            "id": "task-transit", "requestId": "req-01", "shelter": "Harbor House",
+            "centre": "Northside Collection Hub", "item": "blankets", "quantity": 3,
+            "status": "IN_TRANSIT", "volunteer": "vol-01", "version": 3
+        })
+        for status in ("CANCELLED", "CONFIRMED", "RETURNED"):
+            db["tasks"].append({
+                "id": f"task-{status.lower()}", "status": status
+            })
+        app.DATA.write_text(json.dumps(db), encoding="utf-8")
+        status, board = self.request("GET", "/pickups/board", None, "coord-01")
+        self.assertEqual(status, 200)
+        self.assertEqual({task["status"] for task in board}, {"AVAILABLE", "IN_TRANSIT"})
+        status, _ = self.request("GET", "/pickups/board", None, "vol-01")
+        self.assertEqual(status, 403)
+
     def test_deterministic_ai_fallback(self):
         status, parsed = self.request("POST", "/ai/parse-request", {
             "text": "We urgently need 40 blankets and 20 jackets for tomorrow."

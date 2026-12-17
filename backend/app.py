@@ -54,6 +54,11 @@ class API(BaseHTTPRequestHandler):
     if a["role"]=="shelter": return self.send(200,[r for r in db["requests"] if r["shelter"]==a["name"]])
     return self.send(200,db["requests"])
    if path=="/pickups/available": return self.send(200,[t for t in db["tasks"] if t["status"]=="AVAILABLE"])
+   if path=="/pickups/board":
+    a=self.actor(db)
+    if not a: return self.send(401,{"error":"Unknown demo identity"})
+    if a["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    return self.send(200,[t for t in db["tasks"] if t["status"] not in ("CANCELLED","CONFIRMED","RETURNED")])
    if path=="/pickups/mine":
     a=self.actor(db); return self.send(200,[t for t in db["tasks"] if a and t.get("volunteer")==a["id"]])
    if path=="/events": return self.send(200,db["events"][:50])
