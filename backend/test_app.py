@@ -84,6 +84,25 @@ class BlanketRunAPITest(unittest.TestCase):
         self.assertEqual(statuses.count(200), 1)
         self.assertEqual(statuses.count(409), 49)
 
+    def test_shelter_confirms_delivered_pickup(self):
+        status, _ = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/pickups/task-01/advance", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/pickups/task-01/advance", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, task = self.request("POST", "/pickups/task-01/advance", None, "vol-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(task["status"], "DELIVERED")
+
+        status, pending = self.request("GET", "/deliveries/pending", None, "shelter-01")
+        self.assertEqual(status, 200)
+        self.assertIn(task["id"], [item["id"] for item in pending])
+
+        status, confirmed = self.request("POST", f"/deliveries/{task['id']}/confirm", None, "shelter-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(confirmed["status"], "CONFIRMED")
+
 
 if __name__ == "__main__":
     unittest.main()
