@@ -125,6 +125,40 @@ class BlanketRunAPITest(unittest.TestCase):
         }, "shelter-01")
         self.assertEqual(status, 403)
 
+    def test_canonical_complete_transition_and_ledger_balance(self):
+        status, _ = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/pickups/task-01/pickup", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/deliveries/task-01/transit", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, task = self.request("POST", "/deliveries/task-01/complete", None, "vol-01")
+        self.assertEqual(status, 200)
+        self.assertEqual(task["status"], "DELIVERED")
+        status, ledger = self.request("GET", "/ledger/verify")
+        self.assertEqual(status, 200)
+        self.assertTrue(ledger["balanced"])
+
+    def test_redirect_rejects_target_with_insufficient_remaining_need(self):
+        status, _ = self.request("POST", "/pickups/task-01/claim", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/pickups/task-01/pickup", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/deliveries/task-01/transit", None, "vol-01")
+        self.assertEqual(status, 200)
+        status, target = self.request("POST", "/requests", {
+            "shelter": "Small Shelter",
+            "item": "blankets",
+            "quantity": 10,
+            "urgency": "Normal",
+            "needBy": "2026-12-23"
+        }, "coord-01")
+        self.assertEqual(status, 201)
+        status, _ = self.request("POST", "/deliveries/task-01/redirect", {
+            "requestId": target["id"]
+        }, "coord-01")
+        self.assertEqual(status, 409)
+
     def test_cancel_releases_reserved_stock_once(self):
         status, task = self.request("POST", "/pickups/task-01/cancel", None, "coord-01")
         self.assertEqual(status, 200)

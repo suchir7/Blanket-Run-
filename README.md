@@ -25,6 +25,8 @@ python -m unittest -v test_app.py
 
 The tests cover register-then-verify and pending donation lots, deterministic request matches, 50-way pickup claim concurrency, shelter receipt confirmation (including partial quantities), cancellation, canonical pickup/delivery states, redirect/return handling, shelter authorization, stale versions, and deterministic AI request parsing.
 
+The current focused suite contains 13 API tests, including canonical completion/ledger balance and redirect capacity checks.
+
 In `frontend`, run `npm run build` to type-check and build the production bundle.
 
 ## Local demo run
