@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { api, identities, type Lot, type RequestItem, type Task } from './api'
-import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Boxes, Check, ChevronDown, CircleAlert, Clock3, HeartHandshake, Layers3, MapPin, Menu, PackageCheck, Plus, RefreshCw, ShieldCheck, Snowflake, Sparkles, Truck, Users, X } from 'lucide-react'
+import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Boxes, Check, ChevronDown, CircleAlert, Clock3, HeartHandshake, Layers3, LogOut, MapPin, Menu, PackageCheck, Plus, RefreshCw, ShieldCheck, Snowflake, Sparkles, Truck, Users, X } from 'lucide-react'
 type Summary={blankets:number;jackets:number;available:number;reserved:number;urgent:number;activeRequests:number;availableTasks:number;claimedTasks:number;inTransit:number;conflicts:number}
 const money=(n:number)=>new Intl.NumberFormat('en-IN').format(n)
 const date=(v:string)=>v?new Date(v+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}):'No deadline'
 export default function App(){
+ const [showAuth,setShowAuth]=useState(()=>localStorage.getItem('blanket-auth-mode')!=='demo')
  const [user,setUser]=useState(localStorage.getItem('blanket-user')||identities[0].id), [workspace,setWorkspace]=useState('Overview'),[summary,setSummary]=useState<Summary|null>(null),[lots,setLots]=useState<Lot[]>([]),[pendingLots,setPendingLots]=useState<Lot[]>([]),[requests,setRequests]=useState<RequestItem[]>([]),[available,setAvailable]=useState<Task[]>([]),[mine,setMine]=useState<Task[]>([]),[board,setBoard]=useState<Task[]>([]),[pendingDeliveries,setPendingDeliveries]=useState<Task[]>([]),[events,setEvents]=useState<any[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[toast,setToast]=useState(''),[modal,setModal]=useState<'donation'|'request'|'edit'|null>(null),[editing,setEditing]=useState<RequestItem|null>(null),[busy,setBusy]=useState(''),[mobile,setMobile]=useState(false)
  const identity=identities.find(i=>i.id===user)||identities[0]
  const load=useCallback(async()=>{
@@ -25,11 +26,12 @@ export default function App(){
    setSummary(s);setLots(l);setPendingLots(pl);setRequests(r);setAvailable(a);setMine(m);setBoard(b);setPendingDeliveries(p);setEvents(e)
   }catch(e){setError(e instanceof Error?e.message:'Could not connect to Blanket Run API')}finally{setLoading(false)}
  },[user,identity.role])
- useEffect(()=>{localStorage.setItem('blanket-user',user);load()},[user,load]); useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(''),3400);return()=>clearTimeout(t)}},[toast])
+ useEffect(()=>{if(showAuth)return;localStorage.setItem('blanket-user',user);load()},[user,load,showAuth]); useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(''),3400);return()=>clearTimeout(t)}},[toast])
  const action=async(name:string,fn:()=>Promise<unknown>)=>{setBusy(name);try{await fn();setToast('Saved successfully');await load();return true}catch(e){setToast(e instanceof Error?e.message:'Action failed');return false}finally{setBusy('')}}
  const nav=identity.role==='volunteer'?[['My route','truck'],['Available pickups','box']]:identity.role==='shelter'?[['My requests','heart'],['Overview','overview']]:[['Overview','overview'],['Inventory','box'],['Shelter needs','heart'],['Volunteer pickups','truck'],['Activity log','activity']]
  const activeTasks=identity.role==='volunteer'?(workspace==='My route'?mine:available):board
  const filteredRequests=useMemo(()=>requests,[requests])
+ if(showAuth)return <AuthExperience onEnterDemo={()=>{localStorage.setItem('blanket-auth-mode','demo');setShowAuth(false)}}/>
  return <div className="app-shell">
   <aside className={`sidebar ${mobile?'open':''}`}>
    <a className="brand" href="#overview" onClick={e=>{e.preventDefault();setWorkspace('Overview');setMobile(false)}}><span className="brand-mark"><Snowflake size={23}/></span><span><b>blanket run</b><small>WINTER RELIEF, IN MOTION</small></span></a>
@@ -39,11 +41,81 @@ export default function App(){
    <nav>{nav.map(([label,icon])=><button key={label} className={`nav-item ${workspace===label?'selected':''}`} onClick={()=>{setWorkspace(label);setMobile(false)}}>{icon==='overview'?<Layers3 size={17}/>:icon==='box'?<Boxes size={17}/>:icon==='heart'?<HeartHandshake size={17}/>:icon==='truck'?<Truck size={17}/>:<Activity size={17}/>}<span>{label}</span>{label==='Volunteer pickups'&&summary?.availableTasks?<em>{summary.availableTasks}</em>:null}</button>)}</nav>
    <div className="sidebar-bottom"><div className="trust-row"><ShieldCheck size={17}/><span>Verified supply network</span><span className="tiny-check"><Check size={11}/></span></div><div className="user-card"><div className="avatar">{identity.label.split(' ').slice(0,2).map(x=>x[0]).join('')}</div><div className="user-info"><b>{identity.label.split(' · ')[0]}</b><span>{identity.role} · demo</span></div><ChevronDown size={15}/></div></div>
   </aside>
- <main className="main" id="overview"><header className="topbar"><button className="mobile-menu" aria-label="Open navigation menu" aria-expanded={mobile} onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Operations <span>/</span> <b>{workspace}</b></div><div className="top-actions"><span className="demo-pill"><i/> DEMO MODE</span><button className="icon-btn" title="Refresh data" onClick={load}><RefreshCw size={17}/></button><button className="icon-btn notification" title="Notifications"><Bell size={17}/><i/></button><div className="top-divider"/><select aria-label="Demo identity" value={user} onChange={e=>setUser(e.target.value)}>{identities.map(i=><option value={i.id} key={i.id}>{i.label}</option>)}</select></div></header>
+ <main className="main" id="overview"><header className="topbar"><button className="mobile-menu" aria-label="Open navigation menu" aria-expanded={mobile} onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Operations <span>/</span> <b>{workspace}</b></div><div className="top-actions"><span className="demo-pill"><i/> DEMO MODE</span><button className="icon-btn" title="Refresh data" onClick={load}><RefreshCw size={17}/></button><button className="icon-btn notification" title="Notifications"><Bell size={17}/><i/></button><div className="top-divider"/><select aria-label="Demo identity" value={user} onChange={e=>setUser(e.target.value)}>{identities.map(i=><option value={i.id} key={i.id}>{i.label}</option>)}</select><button className="demo-exit" aria-label="Exit demo" onClick={()=>{localStorage.removeItem('blanket-auth-mode');setShowAuth(true)}}><LogOut size={14}/><span>Exit demo</span></button></div></header>
  {error?<div className="error-banner"><CircleAlert/><div><b>Can't reach the Blanket Run API</b><span>{error} — start `python app.py` in the backend folder.</span></div><button onClick={load}><RefreshCw size={15}/> Retry</button></div>:null}
  {loading&&!summary?<div className="content"><div className="loading-card">Loading workspace…</div></div>:identity.role==='volunteer'?<VolunteerWorkspace workspace={workspace} setWorkspace={setWorkspace} tasks={activeTasks} loading={loading} busy={busy} action={action}/>:identity.role==='shelter'?<ShelterWorkspace workspace={workspace} requests={filteredRequests.filter(r=>r.shelter===identity.label.split(' · ')[0])} pending={pendingDeliveries} loading={loading} busy={busy} action={action} setModal={setModal} setEditing={setEditing}/>:<Coordinator workspace={workspace} setWorkspace={setWorkspace} summary={summary} lots={lots} pendingLots={pendingLots} requests={filteredRequests} tasks={activeTasks} events={events} loading={loading} setModal={setModal} busy={busy} action={action}/>}
  <footer><span>Blanket Run <b>·</b> Get warmth where it's needed.</span><span>Local development · Demo data only</span></footer></main>
  {modal&& (modal==='edit'?<RequestEditModal request={editing} user={user} onClose={()=>{setModal(null);setEditing(null)}} onSaved={async()=>{setModal(null);setEditing(null);setToast('Request updated');await load()}}/>:<Modal kind={modal} request={editing} user={user} onClose={()=>{setModal(null);setEditing(null)}} onSaved={async()=>{setModal(null);setEditing(null);setToast('Your update is in the system');await load()}}/>)}{toast&&<div className="toast"><span><Check size={16}/></span>{toast}<button onClick={()=>setToast('')}><X size={14}/></button></div>}</div>
+}
+function AuthExperience({onEnterDemo}:{onEnterDemo:()=>void}){
+ const [mode,setMode]=useState<'signin'|'signup'>('signin')
+ const [accountType,setAccountType]=useState<'volunteer'|'shelter'>('volunteer')
+ const [notice,setNotice]=useState('')
+ const submitting=(event:FormEvent<HTMLFormElement>)=>{
+  event.preventDefault()
+  const values=new FormData(event.currentTarget)
+  if(mode==='signup'&&values.get('password')!==values.get('confirmPassword')){
+   event.currentTarget.reset()
+   setNotice('Passwords do not match. Your entries were cleared; no information was sent or saved.')
+   return
+  }
+  event.currentTarget.reset()
+  setNotice('Account access is not connected yet. Cognito must be configured before this form can submit; no information was sent to or stored by Blanket Run.')
+ }
+ return <main className="auth-page">
+  <section className="auth-story">
+   <a className="auth-brand" href="#home"><span className="brand-mark"><Snowflake size={23}/></span><span><b>blanket run</b><small>WINTER RELIEF, IN MOTION</small></span></a>
+   <div className="auth-story-copy">
+    <span className="auth-kicker"><i/> A clearer path from giving to warmth</span>
+    <h1>Every verified item<br/>finds its way <em>home.</em></h1>
+    <p>One trusted place for community partners to coordinate winter supplies, shelter needs, and volunteer deliveries.</p>
+    <div className="auth-values">
+     <div><span className="auth-value-icon"><PackageCheck size={17}/></span><span><b>Verified supplies</b><small>Track stock from donation to pickup.</small></span></div>
+     <div><span className="auth-value-icon"><HeartHandshake size={17}/></span><span><b>Connected partners</b><small>Match shelter needs with nearby help.</small></span></div>
+     <div><span className="auth-value-icon"><Truck size={17}/></span><span><b>Visible handoffs</b><small>Keep each delivery accountable.</small></span></div>
+    </div>
+   </div>
+   <small className="auth-story-footer">Built for practical, community-led winter response.</small>
+  </section>
+  <section className="auth-panel" aria-labelledby="auth-heading">
+   <div className="auth-panel-head"><span className="auth-status"><i/> ACCOUNT ACCESS PREVIEW</span><span className="auth-region">DELHI NCR</span></div>
+   <div className="auth-card">
+    <div className="auth-card-heading"><div className="auth-emblem"><ShieldCheck size={19}/></div><h2 id="auth-heading">{mode==='signin'?'Welcome back':'Join the response'}</h2><p>{mode==='signin'?'Sign in to continue coordinating winter relief.':'Choose how you would like to help your community.'}</p></div>
+    <div className="auth-tabs" role="group" aria-label="Account access">
+     <button type="button" aria-pressed={mode==='signin'} className={mode==='signin'?'active':''} onClick={()=>{setMode('signin');setNotice('')}}>Sign in</button>
+     <button type="button" aria-pressed={mode==='signup'} className={mode==='signup'?'active':''} onClick={()=>{setMode('signup');setNotice('')}}>Create account</button>
+    </div>
+    {mode==='signup'&&<label className="auth-field">I am joining as
+     <select value={accountType} onChange={event=>setAccountType(event.target.value as 'volunteer'|'shelter')}>
+      <option value="volunteer">Volunteer</option>
+      <option value="shelter">Shelter partner · approval required</option>
+     </select>
+    </label>}
+    <form className="auth-form" onSubmit={submitting}>
+     {mode==='signup'&&<label className="auth-field">{accountType==='volunteer'?'Your name':'Shelter name'}
+      <input name="name" autoComplete="name" required placeholder={accountType==='volunteer'?'Your full name':'Organization name'}/>
+     </label>}
+     <label className="auth-field">Email address
+      <input name="email" type="email" autoComplete="email" required placeholder="you@example.org"/>
+     </label>
+     {mode==='signup'&&accountType==='shelter'&&<p className="auth-approval"><ShieldCheck size={15}/> Shelter accounts are reviewed before access is granted. Coordinator access is managed separately.</p>}
+     <label className="auth-field">Password
+      <input name="password" type="password" autoComplete={mode==='signin'?'current-password':'new-password'} required placeholder={mode==='signin'?'Enter your password':'Create a password'}/>
+     </label>
+     {mode==='signup'&&<label className="auth-field">Confirm password
+      <input name="confirmPassword" type="password" autoComplete="new-password" required placeholder="Re-enter your password"/>
+     </label>}
+     <button className="auth-submit" type="submit">{mode==='signin'?'Sign in':'Create account'}<ArrowRight size={16}/></button>
+    </form>
+    {notice&&<p className="auth-notice" role="status">{notice}</p>}
+    <p className="auth-preview-note"><CircleAlert size={15}/> Preview only. Sign-in and signup do not work yet; credentials are not sent to or stored by Blanket Run. Connect Amazon Cognito before using real account details.</p>
+    <div className="auth-divider"><span>OR</span></div>
+    <button className="auth-demo" type="button" onClick={onEnterDemo}><Users size={16}/> Explore local demo with sample data</button>
+    <p className="auth-approval-foot">Local demo uses development-only identities. It is not a real account session.</p>
+   </div>
+   <footer className="auth-footer"><span>Blanket Run · Winter relief, in motion</span><span>Secure account access planned</span></footer>
+  </section>
+ </main>
 }
 function Coordinator({workspace,setWorkspace,summary,lots,pendingLots,requests,tasks,events,loading,setModal,busy,action}:any){const [tab,setTab]=useState('Needs attention'); const [ledger,setLedger]=useState<any>(null)
  const resolveLedger=async()=>{try{setLedger(await api('/ledger/verify','coord-01'))}catch(e){setLedger({error:String(e)})}}

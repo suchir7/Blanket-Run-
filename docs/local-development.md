@@ -52,6 +52,14 @@ The local adapter is development-only and not production authentication:
 | Leah Kim | Volunteer |
 | Harbor House | Shelter |
 
+## Sign-in and signup preview
+
+The app opens on a sign-in/signup preview. These forms are not connected to an
+identity provider and do not send or store credentials; do not enter real
+account details. Use **Explore local demo with sample data** to enter the
+existing demo workspaces. Volunteer self-registration, shelter approval, and
+admin-managed coordinator access are planned for the Cognito integration.
+
 ## Local reset
 
 Delete `backend/data.json` while the backend is stopped. The API then recreates the seeded in-memory dataset on its next read/start. Tests may create temporary JSON state and restore the prior file; stop the API before running tests if avoiding concurrent file access.

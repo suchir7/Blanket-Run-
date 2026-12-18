@@ -21,6 +21,13 @@ The browser's demo identity is only a development selector. The API resolves
 the identity and enforces role and ownership checks; the JSON file is local
 development storage, not a production database.
 
+The signup and sign-in screens are a UI preview only. They do not create
+accounts, send credentials, or establish sessions. Planned onboarding allows
+volunteer self-registration, routes shelter registrations for approval, and
+keeps coordinator access admin-managed. The future API must derive permissions
+from verified Cognito identity and server-managed role assignments, never from
+a role selected in the browser.
+
 ### Deferred AWS target
 
 ```mermaid
@@ -39,6 +46,20 @@ flowchart LR
 
 The target diagram is a deployment plan, not a claim that AWS resources have
 been provisioned or tested.
+
+## AI feature direction
+
+The local shelter request assistant calls `/ai/parse-request` and uses a
+deterministic fallback; staff review and edit its suggestions before submitting
+a request. When Bedrock is configured, the planned AI capabilities are:
+
+- structured shelter-request drafting from plain language; and
+- a coordinator briefing summarizing urgent unmet needs, available verified
+  stock, active deliveries, and reported issues.
+
+Both features remain advisory: they must not create requests, allocate stock,
+or change deliveries without a user's explicit action. Coordinator summaries
+should identify the underlying operational facts and their freshness.
 
 ## Target AWS architecture
 - Amplify hosts the responsive React application.
