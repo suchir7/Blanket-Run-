@@ -11,22 +11,23 @@ Blanket Run coordinates verified blanket and jacket inventory, shelter requests,
 flowchart LR
     Browser["Browser<br/>React + Vite + TypeScript"]
     API["Local Python HTTP API<br/>role checks · workflow rules · audit events"]
-    Store[("backend/data.json<br/>persistent demo state")]
+    Store[("backend/data.json<br/>persistent local state")]
 
-    Browser -->|"HTTP + X-Demo-User"| API
+    Browser -->|"HTTP + HttpOnly session cookie"| API
     API -->|"locked read / write"| Store
 ```
 
-The browser's demo identity is only a development selector. The API resolves
-the identity and enforces role and ownership checks; the JSON file is local
-development storage, not a production database.
+The local API stores salted password hashes and hashed session tokens in the
+development JSON store. The browser sends the opaque session in an HttpOnly
+cookie; the API resolves the account and enforces role and ownership checks.
+Volunteer self-registration is active immediately, shelter registration
+requires coordinator approval, and coordinator accounts are created through
+the interactive local bootstrap command. This adapter and its JSON store are
+for local development, not production use.
 
-The signup and sign-in screens are a UI preview only. They do not create
-accounts, send credentials, or establish sessions. Planned onboarding allows
-volunteer self-registration, routes shelter registrations for approval, and
-keeps coordinator access admin-managed. The future API must derive permissions
-from verified Cognito identity and server-managed role assignments, never from
-a role selected in the browser.
+The future AWS API must derive permissions from verified Cognito identity and
+server-managed role assignments, never from a role selected in the browser.
+The local session format is not a Cognito integration.
 
 ### Deferred AWS target
 
@@ -68,7 +69,7 @@ should identify the underlying operational facts and their freshness.
 - State-changing operations validate actor and role server-side. Inventory allocation uses DynamoDB transactions; pickup claims use a conditional write on the authoritative task item.
 
 ## Local development
-The local backend is a development adapter with persistent JSON storage, for fast functional iteration without AWS access. It is not the production data store and demo identity selection is not production authentication. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
+The local backend is a development adapter with persistent JSON storage and backend-managed cookie sessions, for functional iteration without AWS access. It is not the production data store or Cognito integration. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
 
 The adapter currently demonstrates:
 - register-then-verify donation lots;
@@ -83,9 +84,9 @@ The adapter currently demonstrates:
 
 ## Local correctness boundaries
 
-The local adapter requires a known demo identity for protected reads and derives role/ownership from that identity. It uses a process lock and persistent JSON file for development. It is not a production DynamoDB implementation and should not be treated as evidence of distributed atomicity. Production AWS deployment will require verified identity tokens, DynamoDB transactions/conditional writes, and an independently deployable Lambda/API implementation.
+The local adapter authenticates accounts using salted password hashes and opaque, hashed session tokens. It derives role/ownership from the active server-side account, not from a browser-selected identity. It uses a process lock and persistent JSON file for development. It is not a production DynamoDB implementation and should not be treated as evidence of distributed atomicity. Production AWS deployment will require verified identity tokens, DynamoDB transactions/conditional writes, and an independently deployable Lambda/API implementation.
 
-The local API enforces demo role checks and shelter ownership for shelter request reads/updates. Shelter receipt confirmation accepts an actual received quantity and records discrepancies against the delivered quantity.
+The local API enforces role checks and shelter ownership for shelter request reads/updates. Shelter receipt confirmation accepts an actual received quantity and records discrepancies against the delivered quantity.
 
 ## AWS account and cost gate
 No AWS resource has been created. Before deployment, inspect configured region, account permissions, credits/billing, and costs for Amplify, API Gateway, Lambda, and DynamoDB. Do not provision paid resources until this check is complete.

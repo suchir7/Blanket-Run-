@@ -1,15 +1,25 @@
 """Local development API for Blanket Run. Replace repository adapter with DynamoDB for AWS."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
-import json, threading, uuid
-from datetime import datetime, timezone
+from urllib.parse import urlparse, urlsplit
+from http.cookies import SimpleCookie, CookieError
+import hashlib, hmac, json, os, re, secrets, sys, threading, time, uuid
+from datetime import datetime, timedelta, timezone
+from getpass import getpass
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data.json"
 LOCK = threading.RLock()
+SESSION_COOKIE = "blanket_session"
+SESSION_TTL = 12 * 60 * 60
+PASSWORD_ITERATIONS = 600_000
+PASSWORD_MIN_LENGTH = 12
+PASSWORD_MAX_LENGTH = 128
+AUTH_FAILURES = {}
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SEED = {
- "users": [{"id":"coord-01","name":"Maya Chen","role":"coordinator"},{"id":"vol-01","name":"Arjun Rao","role":"volunteer"},{"id":"vol-02","name":"Leah Kim","role":"volunteer"},{"id":"shelter-01","name":"Harbor House","role":"shelter"}],
+ "users": [],
+ "sessions": [],
  "lots": [
   {"id":"lot-01","centre":"Northside Collection Hub","item":"blankets","physical":84,"reserved":20,"condition":"Excellent","verified":True},
   {"id":"lot-02","centre":"Northside Collection Hub","item":"jackets","physical":42,"reserved":10,"condition":"Good","verified":True},
@@ -23,31 +33,183 @@ SEED = {
 
 def now(): return datetime.now(timezone.utc).isoformat()
 def load():
- if DATA.exists():
-  try: return json.loads(DATA.read_text(encoding="utf-8"))
-  except (ValueError,OSError): pass
- return json.loads(json.dumps(SEED))
-def save(db): DATA.write_text(json.dumps(db,indent=2),encoding="utf-8")
+ if not DATA.exists(): return json.loads(json.dumps(SEED))
+ try: db=json.loads(DATA.read_text(encoding="utf-8"))
+ except (ValueError,OSError) as error: raise RuntimeError(f"Unable to read local database: {error}") from error
+ if not isinstance(db,dict): raise RuntimeError("Local database must contain a JSON object")
+ db.setdefault("users",[])
+ db.setdefault("sessions",[])
+ if not isinstance(db["users"],list) or not isinstance(db["sessions"],list):
+  raise RuntimeError("Local database users and sessions must be arrays")
+ return db
+def save(db):
+ temporary=DATA.with_suffix(".json.tmp")
+ temporary.write_text(json.dumps(db,indent=2),encoding="utf-8")
+ os.replace(temporary,DATA)
+def normalized_email(value):
+ return str(value or "").strip().lower()
+def valid_email(value):
+ return len(value)<=254 and EMAIL_PATTERN.fullmatch(value) is not None
+def password_digest(password,salt,iterations=PASSWORD_ITERATIONS):
+ return hashlib.pbkdf2_hmac("sha256",password.encode("utf-8"),salt,iterations).hex()
+def set_password(user,password):
+ salt=secrets.token_bytes(16)
+ user["passwordSalt"]=salt.hex()
+ user["passwordIterations"]=PASSWORD_ITERATIONS
+ user["passwordHash"]=password_digest(password,salt)
+def verify_password(user,password):
+ try:
+  expected=user["passwordHash"]
+  salt=bytes.fromhex(user["passwordSalt"])
+  iterations=int(user["passwordIterations"])
+ except (KeyError,ValueError,TypeError):
+  return False
+ actual=password_digest(password,salt,iterations)
+ return hmac.compare_digest(actual,expected)
+def public_user(user):
+ return {key:user[key] for key in ("id","name","email","role","status") if key in user}
+def create_session(db,user):
+ token=secrets.token_urlsafe(32)
+ expires=datetime.now(timezone.utc)+timedelta(seconds=SESSION_TTL)
+ db["sessions"].append({"tokenHash":hashlib.sha256(token.encode()).hexdigest(),"userId":user["id"],"expiresAt":expires.isoformat()})
+ return token
+def valid_origin(origin):
+ if not origin: return True
+ parsed=urlsplit(origin)
+ return parsed.scheme=="http" and parsed.hostname in ("localhost","127.0.0.1")
+def create_admin():
+ db=load()
+ if any(user.get("role")=="coordinator" and user.get("status")=="active" and user.get("passwordHash") and user.get("passwordSalt") and user.get("passwordIterations") for user in db["users"]):
+  raise SystemExit("A coordinator account already exists; refusing to create another bootstrap account.")
+ name=input("Coordinator name: ").strip()
+ email=normalized_email(input("Coordinator email: "))
+ password=getpass("Coordinator password (12-128 characters): ")
+ confirmation=getpass("Confirm password: ")
+ if not name or len(name)>100: raise SystemExit("Enter a name of at most 100 characters.")
+ if not valid_email(email): raise SystemExit("Enter a valid email address.")
+ if len(password)<PASSWORD_MIN_LENGTH or len(password)>PASSWORD_MAX_LENGTH: raise SystemExit(f"Password must be between {PASSWORD_MIN_LENGTH} and {PASSWORD_MAX_LENGTH} characters.")
+ if password!=confirmation: raise SystemExit("Passwords do not match.")
+ if any(normalized_email(user.get("email"))==email for user in db["users"]): raise SystemExit("An account with this email already exists.")
+ user={"id":"user-"+uuid.uuid4().hex,"name":name,"email":email,"role":"coordinator","status":"active","createdAt":now()}
+ set_password(user,password); db["users"].append(user); save(db)
+ print(f"Coordinator account created for {email}. Sign in through the app.")
 class API(BaseHTTPRequestHandler):
  def log_message(self, fmt,*args): print("%s %s"%(self.log_date_time_string(),fmt%args))
- def send(self,status,obj):
-  raw=json.dumps(obj).encode(); self.send_response(status); self.send_header("Content-Type","application/json"); self.send_header("Access-Control-Allow-Origin","*"); self.send_header("Access-Control-Allow-Headers","Content-Type,X-Demo-User"); self.send_header("Access-Control-Allow-Methods","GET,POST,PATCH,OPTIONS"); self.end_headers(); self.wfile.write(raw)
+ def send(self,status,obj=None,headers=None):
+  raw=b"" if obj is None else json.dumps(obj).encode()
+  self.send_response(status)
+  self.send_header("Content-Type","application/json")
+  self.send_header("Cache-Control","no-store")
+  origin=self.headers.get("Origin")
+  if origin and valid_origin(origin):
+   self.send_header("Access-Control-Allow-Origin",origin)
+   self.send_header("Access-Control-Allow-Credentials","true")
+   self.send_header("Vary","Origin")
+  elif not origin: self.send_header("Access-Control-Allow-Origin","*")
+  self.send_header("Access-Control-Allow-Headers","Content-Type")
+  self.send_header("Access-Control-Allow-Methods","GET,POST,PATCH,OPTIONS")
+  for name,value in headers or []: self.send_header(name,value)
+  self.end_headers()
+  if raw: self.wfile.write(raw)
  def body(self):
   try: return json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
   except (ValueError,TypeError): raise ValueError("Request body must be valid JSON")
  def actor(self,db):
-  uid=self.headers.get("X-Demo-User"); return next((u for u in db["users"] if u["id"]==uid),None)
+  try:
+   cookie=SimpleCookie(self.headers.get("Cookie",""))
+  except CookieError:
+   return None
+  session_cookie=cookie.get(SESSION_COOKIE)
+  if not session_cookie: return None
+  token_hash=hashlib.sha256(session_cookie.value.encode()).hexdigest()
+  session=next((item for item in db.get("sessions",[]) if hmac.compare_digest(item.get("tokenHash",""),token_hash)),None)
+  if not session: return None
+  try: expires=datetime.fromisoformat(session["expiresAt"])
+  except (KeyError,ValueError,TypeError): return None
+  if expires<=datetime.now(timezone.utc): return None
+  user=next((item for item in db["users"] if item["id"]==session.get("userId")),None)
+  return user if user and user.get("status")=="active" else None
+ def session_cookie(self,token,max_age=SESSION_TTL):
+  secure="; Secure" if os.environ.get("BLANKET_COOKIE_SECURE","").lower()=="true" else ""
+  return f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}"
+ def session_token(self):
+  try: cookie=SimpleCookie(self.headers.get("Cookie",""))
+  except CookieError: return None
+  item=cookie.get(SESSION_COOKIE)
+  return item.value if item else None
+ def signup(self,db,data):
+  account_type=data.get("accountType")
+  name=str(data.get("name","")).strip()
+  email=normalized_email(data.get("email"))
+  password=data.get("password")
+  if account_type not in ("volunteer","shelter"): return self.send(422,{"error":"Choose volunteer or shelter account type"})
+  if not name or len(name)>100: return self.send(422,{"error":"Enter a name of at most 100 characters"})
+  if not valid_email(email): return self.send(422,{"error":"Enter a valid email address"})
+  if not isinstance(password,str) or len(password)<PASSWORD_MIN_LENGTH or len(password)>PASSWORD_MAX_LENGTH:
+   return self.send(422,{"error":f"Password must be between {PASSWORD_MIN_LENGTH} and {PASSWORD_MAX_LENGTH} characters"})
+  if any(normalized_email(user.get("email"))==email for user in db["users"]): return self.send(409,{"error":"An account with this email already exists"})
+  user={"id":"user-"+uuid.uuid4().hex,"name":name,"email":email,"role":account_type,"status":"active" if account_type=="volunteer" else "pending_approval","createdAt":now()}
+  set_password(user,password)
+  db["users"].append(user)
+  if account_type=="volunteer":
+   token=create_session(db,user)
+   self.event(db,"VOLUNTEER_ACCOUNT_CREATED",user["id"])
+   save(db)
+   return self.send(201,{"user":public_user(user)},[("Set-Cookie",self.session_cookie(token))])
+  self.event(db,"SHELTER_ACCESS_REQUESTED",user["id"],meta={"email":email})
+  save(db)
+  return self.send(202,{"user":public_user(user),"message":"Shelter access is pending coordinator approval"})
+ def signin(self,db,data):
+  email=normalized_email(data.get("email"))
+  password=data.get("password")
+  key=self.client_address[0]
+  timestamp=time.time()
+  failure=AUTH_FAILURES.get(key)
+  if failure and timestamp-failure["startedAt"]>900:
+   AUTH_FAILURES.pop(key,None); failure=None
+  if failure and failure["count"]>=5: return self.send(429,{"error":"Too many sign-in attempts. Try again in 15 minutes."})
+  user=next((item for item in db["users"] if normalized_email(item.get("email"))==email),None)
+  if isinstance(password,str) and len(password)<=PASSWORD_MAX_LENGTH:
+   password_valid=verify_password(user,password) if user and user.get("passwordHash") else False
+   if not user or not user.get("passwordHash"): password_digest(password,bytes(16))
+  else: password_valid=False
+  if not password_valid:
+   if failure is None: failure={"count":0,"startedAt":timestamp}
+   failure["count"]+=1; AUTH_FAILURES[key]=failure
+   return self.send(401,{"error":"Email or password is incorrect"})
+  if user.get("status")=="pending_approval": return self.send(403,{"error":"Shelter access is awaiting coordinator approval"})
+  if user.get("status")!="active": return self.send(403,{"error":"This account is not active"})
+  AUTH_FAILURES.pop(key,None)
+  token=create_session(db,user); save(db)
+  return self.send(200,{"user":public_user(user)},[("Set-Cookie",self.session_cookie(token))])
+ def logout(self,db):
+  token=self.session_token()
+  if token:
+   token_hash=hashlib.sha256(token.encode()).hexdigest()
+   db["sessions"]=[session for session in db.get("sessions",[]) if not hmac.compare_digest(session.get("tokenHash",""),token_hash)]
+   save(db)
+  return self.send(200,{"ok":True},[("Set-Cookie",self.session_cookie("",0))])
  def event(self,db,typ,eid,qty=0,meta=None): db["events"].insert(0,{"id":str(uuid.uuid4()),"type":typ,"entityId":eid,"quantity":qty,"at":now(),"metadata":meta or {}})
  def task_lot(self,db,task):
   if task.get("lotId"): return next((l for l in db["lots"] if l["id"]==task["lotId"]),None)
   return next((l for l in db["lots"] if l["centre"]==task["centre"] and l["item"]==task["item"] and l["reserved"]>=task["quantity"]),None)
- def do_OPTIONS(self): self.send(204,{})
+ def do_OPTIONS(self):
+  if not valid_origin(self.headers.get("Origin")): return self.send(403,{"error":"Origin is not allowed"})
+  return self.send(204)
  def do_GET(self):
+  if not valid_origin(self.headers.get("Origin")): return self.send(403,{"error":"Origin is not allowed"})
   with LOCK:
    db=load(); path=urlparse(self.path).path
    if path=="/health": return self.send(200,{"ok":True,"mode":"local-development"})
+   if path=="/auth/me":
+    actor=self.actor(db)
+    if not actor: return self.send(401,{"error":"Authentication required"})
+    return self.send(200,{"user":public_user(actor)})
    a=self.actor(db)
-   if not a: return self.send(401,{"error":"Unknown demo identity"})
+   if not a: return self.send(401,{"error":"Authentication required"})
+   if path=="/admin/access-requests":
+    if a["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    return self.send(200,[public_user(user) for user in db["users"] if user.get("role")=="shelter" and user.get("status")=="pending_approval"])
    if path=="/inventory":
     if a["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
     return self.send(200,[{**x,"available":x["physical"]-x["reserved"]} for x in db["lots"] if x["verified"]])
@@ -96,11 +258,37 @@ class API(BaseHTTPRequestHandler):
     return self.send(200,{"requestId":rid,"matches":matches})
    return self.send(404,{"error":"Endpoint not found"})
  def do_POST(self):
+  if not valid_origin(self.headers.get("Origin")): return self.send(403,{"error":"Origin is not allowed"})
   with LOCK:
    try: data=self.body()
    except ValueError as e: return self.send(400,{"error":str(e)})
    db=load(); actor=self.actor(db); path=urlparse(self.path).path
-   if not actor: return self.send(401,{"error":"Unknown demo identity"})
+   if path=="/auth/signup":
+    if not isinstance(data,dict): return self.send(400,{"error":"Request body must be an object"})
+    return self.signup(db,data)
+   if path=="/auth/signin":
+    if not isinstance(data,dict): return self.send(400,{"error":"Request body must be an object"})
+    return self.signin(db,data)
+   if path=="/auth/logout": return self.logout(db)
+   if path.startswith("/admin/users/") and path.endswith("/approve"):
+    if not actor: return self.send(401,{"error":"Authentication required"})
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    uid=path.split("/")[3]; user=next((item for item in db["users"] if item["id"]==uid),None)
+    if not user: return self.send(404,{"error":"Account not found"})
+    if user.get("role")!="shelter" or user.get("status")!="pending_approval": return self.send(409,{"error":"Only pending shelter accounts can be approved"})
+    user["status"]="active"; user["approvedAt"]=now(); user["approvedBy"]=actor["id"]
+    self.event(db,"SHELTER_ACCOUNT_APPROVED",uid,meta={"approvedBy":actor["id"]}); save(db)
+    return self.send(200,{"user":public_user(user)})
+   if path.startswith("/admin/users/") and path.endswith("/reject"):
+    if not actor: return self.send(401,{"error":"Authentication required"})
+    if actor["role"]!="coordinator": return self.send(403,{"error":"Coordinator access required"})
+    uid=path.split("/")[3]; user=next((item for item in db["users"] if item["id"]==uid),None)
+    if not user: return self.send(404,{"error":"Account not found"})
+    if user.get("role")!="shelter" or user.get("status")!="pending_approval": return self.send(409,{"error":"Only pending shelter accounts can be rejected"})
+    user["status"]="rejected"; user["rejectedAt"]=now(); user["rejectedBy"]=actor["id"]
+    self.event(db,"SHELTER_ACCOUNT_REJECTED",uid,meta={"rejectedBy":actor["id"]}); save(db)
+    return self.send(200,{"user":public_user(user)})
+   if not actor: return self.send(401,{"error":"Authentication required"})
    if path=="/requests":
     if actor["role"] not in ("shelter","coordinator"): return self.send(403,{"error":"Shelter or coordinator access required"})
     try: qty=int(data.get("quantity",0)); item=data.get("item"); shelter=data.get("shelter",actor["name"] if actor["role"]=="shelter" else "")
@@ -276,6 +464,7 @@ class API(BaseHTTPRequestHandler):
     self.event(db,nxt,tid,task["quantity"]); save(db); return self.send(200,task)
    return self.send(404,{"error":"Endpoint not found"})
  def do_PATCH(self):
+  if not valid_origin(self.headers.get("Origin")): return self.send(403,{"error":"Origin is not allowed"})
   with LOCK:
    try: data=self.body()
    except ValueError as e: return self.send(400,{"error":str(e)})
@@ -313,6 +502,9 @@ class API(BaseHTTPRequestHandler):
    return self.send(404,{"error":"Endpoint not found"})
 
 def main():
- print("Blanket Run local API at http://localhost:8000 (demo mode)")
+ if len(sys.argv)>1:
+  if sys.argv[1]=="create-admin": return create_admin()
+  raise SystemExit("Usage: python app.py [create-admin]")
+ print("Blanket Run local API at http://localhost:8000 (local account authentication)")
  ThreadingHTTPServer(("127.0.0.1",8000),API).serve_forever()
 if __name__=="__main__": main()

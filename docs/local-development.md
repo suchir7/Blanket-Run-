@@ -41,41 +41,44 @@ cd frontend
 npm run build
 ```
 
-## Demo identities
+## Local accounts
 
-The local adapter is development-only and not production authentication:
+The sign-in and signup forms use the local API. Volunteer accounts become
+active immediately; shelter accounts remain pending until a coordinator
+approves them. Coordinator accounts cannot be created through public signup.
 
-| Identity | Role |
-| --- | --- |
-| Maya Chen | Coordinator |
-| Arjun Rao | Volunteer |
-| Leah Kim | Volunteer |
-| Harbor House | Shelter |
+Create the first coordinator interactively before starting the API:
 
-## Sign-in and signup preview
+```powershell
+cd backend
+python app.py create-admin
+```
 
-The app opens on a sign-in/signup preview. These forms are not connected to an
-identity provider and do not send or store credentials; do not enter real
-account details. Use **Explore local demo with sample data** to enter the
-existing demo workspaces. Volunteer self-registration, shelter approval, and
-admin-managed coordinator access are planned for the Cognito integration.
+The command prompts for a name, email, and password and refuses to create a
+second coordinator through this bootstrap path. Start the API with `python app.py`,
+open the frontend, and sign in with that account. Coordinators can
+review shelter registrations under **Access requests**. Volunteers can sign up
+directly; approved shelter users can sign in and create requests.
+
+Passwords are stored as salted PBKDF2 hashes. Sessions use an HttpOnly cookie;
+the browser does not store passwords or user identities. This local account
+adapter is not the future Cognito integration.
 
 ## Local reset
 
 Delete `backend/data.json` while the backend is stopped. The API then recreates the seeded in-memory dataset on its next read/start. Tests may create temporary JSON state and restore the prior file; stop the API before running tests if avoiding concurrent file access.
 
-## Full local demo
+## Local authenticated workflow
 
-1. Start both processes.
-2. Select Coordinator.
-3. Open Inventory and verify a pending donation lot, or use the donation modal for register-and-verify.
-4. Open Shelter needs, choose a stock lot, enter a quantity, and allocate.
-5. Open Volunteer pickups or switch to a volunteer and claim the created task.
-6. Advance the task through pickup, transit, and delivered states; report an operational issue on an active task if needed.
-7. Switch to Harbor House and enter the actual received quantity.
-8. Test a shelter request edit, including reducing the request below unpicked reservations and checking the released stock.
-9. Test stale-version handling.
-10. For redirect/return, use an in-transit coordinator task and its compatible-request/return controls.
+1. Create a coordinator with `python app.py create-admin`, then start both processes.
+2. Sign in as coordinator and approve a shelter account from **Access requests**.
+3. Use **Inventory** to log verified stock.
+4. Sign in as the approved shelter account and create a supply request.
+5. As coordinator, allocate stock to the request.
+6. Sign in as a volunteer, claim the pickup, and advance it through pickup, transit, and delivery; report an operational issue on an active task if needed.
+7. Sign in as the shelter account and confirm the arrived quantity.
+8. Test request edits, stale-version handling, and safe reservation release.
+9. For redirect/return, use an in-transit coordinator task and its compatible-request/return controls.
 
 ## Responsive behavior
 
@@ -85,8 +88,8 @@ The interface uses role-specific navigation and stacked layouts on narrow screen
 
 - `Cannot reach API`: confirm `python app.py` is running and port 8000 is available.
 - Frontend port conflict: Vite prints the selected port; use that URL and confirm `VITE_API_URL` if the API is on another address.
-- Stale demo state: stop the API, delete `backend/data.json`, and restart.
-- 401/403: the selected demo identity/header does not have the route role.
+- Reset local accounts and data: stop the API, delete `backend/data.json`, restart it, and run `python app.py create-admin` again.
+- 401/403: confirm you are signed in with an account that has the required role; sign out and back in if the session has expired.
 
 ## AWS status
 
