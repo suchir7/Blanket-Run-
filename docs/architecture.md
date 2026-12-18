@@ -3,6 +3,43 @@
 ## Product boundaries
 Blanket Run coordinates verified blanket and jacket inventory, shelter requests, coordinator allocations, volunteer pickup and delivery, and safe reconciliation of changed shelter needs. Demo data is synthetic.
 
+## Architecture diagram
+
+### Implemented local MVP
+
+```mermaid
+flowchart LR
+    Browser["Browser<br/>React + Vite + TypeScript"]
+    API["Local Python HTTP API<br/>role checks · workflow rules · audit events"]
+    Store[("backend/data.json<br/>persistent demo state")]
+
+    Browser -->|"HTTP + X-Demo-User"| API
+    API -->|"locked read / write"| Store
+```
+
+The browser's demo identity is only a development selector. The API resolves
+the identity and enforces role and ownership checks; the JSON file is local
+development storage, not a production database.
+
+### Deferred AWS target
+
+```mermaid
+flowchart LR
+    Browser["Responsive web app<br/>React + Vite + TypeScript"]
+    Hosting["AWS Amplify<br/>(not deployed)"]
+    Gateway["Amazon API Gateway<br/>(not configured)"]
+    Lambda["Python Lambda API<br/>(not implemented)"]
+    DB[("Amazon DynamoDB<br/>(not configured)")]
+
+    Browser -. "future hosting" .-> Hosting
+    Hosting -. "future HTTPS API" .-> Gateway
+    Gateway -. "future invocation" .-> Lambda
+    Lambda -. "future transactions / conditions" .-> DB
+```
+
+The target diagram is a deployment plan, not a claim that AWS resources have
+been provisioned or tested.
+
 ## Target AWS architecture
 - Amplify hosts the responsive React application.
 - API Gateway exposes a modular Python Lambda API.
