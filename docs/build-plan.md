@@ -40,6 +40,21 @@ No AWS services are configured or deployed. Begin this stage only after
 confirming the AWS account, target region, access permissions, and expected
 costs.
 
+### Cost guardrails
+
+- Treat free-tier eligibility and the stated budget as hard constraints. Check
+  current regional pricing and the account's free-tier status before choosing
+  or creating a service; free-tier allowances are not a guarantee of zero cost.
+- Prefer the smallest managed/serverless design that meets the review needs.
+  Avoid idle compute, NAT gateways, always-on databases, and paid AI services
+  unless there is a demonstrated need and explicit approval.
+- Configure budget alerts and review actual usage. Alerts help monitor spend
+  but are not a hard spending cap.
+- Use synthetic staging data. Tag resources by project and environment, and
+  remove temporary resources after review; verify cleanup in the AWS console.
+- Do not provision resources until the service plan, estimated costs, and
+  region have been reviewed and approved.
+
 1. Agree on the production identity and authorization design using Amazon
    Cognito; preserve server-managed roles and shelter approval rules.
 2. Design and implement the production API on API Gateway and Lambda, with
