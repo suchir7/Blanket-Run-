@@ -1,0 +1,448 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Temporary, cost-guarded Blanket Run staging stack with an HTTP API.
+
+Parameters:
+  WebAclArn:
+    Type: String
+    Description: ARN of the CloudFront-scoped Web ACL created in us-east-1.
+  BackendCodeKey:
+    Type: String
+    Default: NONE
+    Description: Private S3 object key for the packaged Lambda code; NONE creates the base stack only.
+
+Conditions:
+  DeployApi: !Not [!Equals [!Ref BackendCodeKey, NONE]]
+
+Resources:
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: Staging
+
+  ApplicationState:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 25
+        WriteCapacityUnits: 25
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: Staging
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-users
+      UsernameAttributes:
+        - email
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes: []
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+          RequireUppercase: false
+          TemporaryPasswordValidityDays: 7
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+        - Name: name
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+      LambdaConfig:
+        PreSignUp: !If [DeployApi, !GetAtt PreSignUpFunction.Arn, !Ref AWS::NoValue]
+      UserPoolTags:
+        Project: BlanketRun
+        Environment: Staging
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub ${AWS::StackName}-web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      ReadAttributes:
+        - email
+        - email_verified
+        - name
+      WriteAttributes:
+        - email
+        - name
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 7
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: days
+
+  S3OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-s3-origin
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ApiOriginRequestPolicy:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Condition: DeployApi
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: !Sub ${AWS::StackName}-api-origin
+        HeadersConfig:
+          HeaderBehavior: whitelist
+          Headers:
+            - Authorization
+            - Content-Type
+            - Origin
+        CookiesConfig:
+          CookieBehavior: none
+        QueryStringsConfig:
+          QueryStringBehavior: all
+
+  ApiExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: DeployApi
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ReadWriteStagingState
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                Resource: !GetAtt ApplicationState.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-api:*
+
+  PreSignUpExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: DeployApi
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WriteShortRetentionLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-presignup:*
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DeployApi
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-api
+      RetentionInDays: 3
+
+  PreSignUpLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: DeployApi
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-presignup
+      RetentionInDays: 3
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Condition: DeployApi
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-api
+      Runtime: python3.12
+      Handler: aws_runtime.lambda_handler
+      Role: !GetAtt ApiExecutionRole.Arn
+      Code:
+        S3Bucket: !Ref FrontendBucket
+        S3Key: !Ref BackendCodeKey
+      MemorySize: 256
+      Timeout: 10
+      Environment:
+        Variables:
+          DYNAMODB_TABLE: !Ref ApplicationState
+          COGNITO_REGION: !Ref AWS::Region
+          COGNITO_USER_POOL_ID: !Ref UserPool
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: Staging
+    DependsOn:
+      - ApiLogGroup
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Condition: DeployApi
+    Properties:
+      Name: !Sub ${AWS::StackName}-api
+      ProtocolType: HTTP
+      RouteSelectionExpression: '$request.method $request.path'
+
+  ApiJwtAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Condition: DeployApi
+    Properties:
+      ApiId: !Ref HttpApi
+      AuthorizerType: JWT
+      IdentitySource:
+        - $request.header.Authorization
+      JwtConfiguration:
+        Audience:
+          - !Ref UserPoolClient
+        Issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+      Name: CognitoIdToken
+
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Condition: DeployApi
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      IntegrationMethod: POST
+      PayloadFormatVersion: '2.0'
+
+  ApiDefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: DeployApi
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: $default
+      AuthorizationType: JWT
+      AuthorizerId: !Ref ApiJwtAuthorizer
+      Target: !Sub integrations/${ApiIntegration}
+
+  ApiHealthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: DeployApi
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /api/health
+      AuthorizationType: NONE
+      Target: !Sub integrations/${ApiIntegration}
+
+  ApiOptionsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: DeployApi
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: OPTIONS /api/{proxy+}
+      AuthorizationType: NONE
+      Target: !Sub integrations/${ApiIntegration}
+
+  ApiDefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Condition: DeployApi
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 5
+
+  ApiGatewayInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: DeployApi
+    Properties:
+      FunctionName: !GetAtt ApiFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/$default/*
+
+  PreSignUpFunction:
+    Type: AWS::Lambda::Function
+    Condition: DeployApi
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-presignup
+      Runtime: python3.12
+      Handler: presignup.lambda_handler
+      Role: !GetAtt PreSignUpExecutionRole.Arn
+      Code:
+        S3Bucket: !Ref FrontendBucket
+        S3Key: !Ref BackendCodeKey
+      MemorySize: 128
+      Timeout: 3
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: Staging
+    DependsOn:
+      - PreSignUpLogGroup
+
+  PreSignUpInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: DeployApi
+    Properties:
+      FunctionName: !GetAtt PreSignUpFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
+
+  FrontendDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub ${AWS::StackName} temporary staging frontend
+        DefaultRootObject: index.html
+        PriceClass: PriceClass_200
+        WebACLId: !Ref WebAclArn
+        Origins:
+          - Id: PrivateFrontend
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginPath: /frontend
+            OriginAccessControlId: !GetAtt S3OriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+          - !If
+            - DeployApi
+            - Id: HttpApi
+              DomainName: !Select [2, !Split ['/', !GetAtt HttpApi.ApiEndpoint]]
+              CustomOriginConfig:
+                OriginProtocolPolicy: https-only
+                OriginSSLProtocols:
+                  - TLSv1.2
+            - !Ref AWS::NoValue
+        DefaultCacheBehavior:
+          TargetOriginId: PrivateFrontend
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+        CacheBehaviors:
+          - !If
+            - DeployApi
+            - PathPattern: /api/*
+              TargetOriginId: HttpApi
+              ViewerProtocolPolicy: https-only
+              AllowedMethods:
+                - GET
+                - HEAD
+                - OPTIONS
+                - PUT
+                - POST
+                - PATCH
+                - DELETE
+              CachedMethods:
+                - GET
+                - HEAD
+              Compress: true
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref ApiOriginRequestPolicy
+            - !Ref AWS::NoValue
+      Tags:
+        - Key: Project
+          Value: BlanketRun
+        - Key: Environment
+          Value: Staging
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontFrontendRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendBucket.Arn}/frontend/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
+
+Outputs:
+  FrontendBucketName:
+    Value: !Ref FrontendBucket
+  CloudFrontDistributionId:
+    Value: !Ref FrontendDistribution
+  CloudFrontDomainName:
+    Value: !GetAtt FrontendDistribution.DomainName
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  StateTableName:
+    Value: !Ref ApplicationState
+  ApiFunctionName:
+    Condition: DeployApi
+    Value: !Ref ApiFunction
+  ApiGatewayId:
+    Condition: DeployApi
+    Value: !Ref HttpApi
+  ApiGatewayEndpoint:
+    Condition: DeployApi
+    Value: !GetAtt HttpApi.ApiEndpoint

@@ -10,6 +10,7 @@ from getpass import getpass
 ROOT = Path(__file__).parent
 DATA = ROOT / "data.json"
 LOCK = threading.RLock()
+_DYNAMODB_TABLE = None
 SESSION_COOKIE = "blanket_session"
 SESSION_TTL = 12 * 60 * 60
 PASSWORD_ITERATIONS = 600_000
@@ -32,7 +33,62 @@ SEED = {
  "tasks": [{"id":"task-01","requestId":"req-01","shelter":"Harbor House","centre":"Northside Collection Hub","item":"blankets","quantity":20,"status":"AVAILABLE","volunteer":None,"version":1}], "events": []}
 
 def now(): return datetime.now(timezone.utc).isoformat()
+def dynamodb_table():
+ global _DYNAMODB_TABLE
+ table_name=os.environ.get("DYNAMODB_TABLE")
+ if not table_name: return None
+ if _DYNAMODB_TABLE is None:
+  import boto3
+  _DYNAMODB_TABLE=boto3.resource("dynamodb").Table(table_name)
+ return _DYNAMODB_TABLE
+
+class DynamoWriteLock:
+ def __enter__(self):
+  self.table=dynamodb_table()
+  if self.table is None: return self
+  self.owner=uuid.uuid4().hex
+  deadline=time.monotonic()+8
+  while True:
+   try:
+    self.table.put_item(
+     Item={"pk":"APP#LOCK","sk":"WRITE","owner":self.owner,"expiresAt":int(time.time())+30},
+     ConditionExpression="attribute_not_exists(pk) OR expiresAt < :now",
+     ExpressionAttributeValues={":now":int(time.time())})
+    return self
+   except Exception as error:
+    code=getattr(error,"response",{}).get("Error",{}).get("Code")
+    if code!="ConditionalCheckFailedException": raise RuntimeError(f"Unable to acquire the DynamoDB state lock: {error}") from error
+    if time.monotonic()>=deadline: raise TimeoutError("DynamoDB state is busy; retry the request")
+    time.sleep(0.05)
+
+ def __exit__(self,exc_type,exc_value,traceback):
+  if self.table is not None:
+   try:
+    self.table.delete_item(
+     Key={"pk":"APP#LOCK","sk":"WRITE"},
+     ConditionExpression="owner = :owner",
+     ExpressionAttributeValues={":owner":self.owner})
+   except Exception as error:
+    code=getattr(error,"response",{}).get("Error",{}).get("Code")
+    if code!="ConditionalCheckFailedException":
+     raise RuntimeError(f"Unable to release the DynamoDB state lock: {error}") from error
+
+STATE_WRITE_LOCK=DynamoWriteLock()
+
 def load():
+ table=dynamodb_table()
+ if table is not None:
+  response=table.get_item(Key={"pk":"APP#STATE","sk":"STATE"},ConsistentRead=True)
+  item=response.get("Item")
+  if item is None: return json.loads(json.dumps(SEED))
+  try: db=json.loads(item["payload"])
+  except (KeyError,ValueError,TypeError) as error: raise RuntimeError(f"Unable to read DynamoDB application state: {error}") from error
+  if not isinstance(db,dict): raise RuntimeError("DynamoDB application state must contain a JSON object")
+  db.setdefault("users",[])
+  db.setdefault("sessions",[])
+  if not isinstance(db["users"],list) or not isinstance(db["sessions"],list):
+   raise RuntimeError("DynamoDB application state users and sessions must be arrays")
+  return db
  if not DATA.exists(): return json.loads(json.dumps(SEED))
  try: db=json.loads(DATA.read_text(encoding="utf-8"))
  except (ValueError,OSError) as error: raise RuntimeError(f"Unable to read local database: {error}") from error
@@ -43,6 +99,13 @@ def load():
   raise RuntimeError("Local database users and sessions must be arrays")
  return db
 def save(db):
+ table=dynamodb_table()
+ if table is not None:
+  payload=json.dumps(db,separators=(",",":"))
+  if len(payload.encode("utf-8"))>350*1024:
+   raise RuntimeError("Staging state is too large for the single-item DynamoDB store")
+  table.put_item(Item={"pk":"APP#STATE","sk":"STATE","payload":payload})
+  return
  temporary=DATA.with_suffix(".json.tmp")
  temporary.write_text(json.dumps(db,indent=2),encoding="utf-8")
  os.replace(temporary,DATA)
@@ -75,6 +138,11 @@ def create_session(db,user):
  return token
 def valid_origin(origin):
  if not origin: return True
+ allowed={value.strip() for value in os.environ.get("BLANKET_ALLOWED_ORIGINS","").split(",") if value.strip()}
+ if origin in allowed: return True
+ if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+  parsed=urlsplit(origin)
+  return parsed.scheme=="https" and bool(parsed.hostname) and parsed.hostname.endswith(".cloudfront.net")
  parsed=urlsplit(origin)
  return parsed.scheme=="http" and parsed.hostname in ("localhost","127.0.0.1")
 def create_admin():
@@ -106,7 +174,7 @@ class API(BaseHTTPRequestHandler):
    self.send_header("Access-Control-Allow-Credentials","true")
    self.send_header("Vary","Origin")
   elif not origin: self.send_header("Access-Control-Allow-Origin","*")
-  self.send_header("Access-Control-Allow-Headers","Content-Type")
+  self.send_header("Access-Control-Allow-Headers","Content-Type,Authorization")
   self.send_header("Access-Control-Allow-Methods","GET,POST,PATCH,OPTIONS")
   for name,value in headers or []: self.send_header(name,value)
   self.end_headers()
@@ -259,7 +327,7 @@ class API(BaseHTTPRequestHandler):
    return self.send(404,{"error":"Endpoint not found"})
  def do_POST(self):
   if not valid_origin(self.headers.get("Origin")): return self.send(403,{"error":"Origin is not allowed"})
-  with LOCK:
+  with LOCK, STATE_WRITE_LOCK:
    try: data=self.body()
    except ValueError as e: return self.send(400,{"error":str(e)})
    db=load(); actor=self.actor(db); path=urlparse(self.path).path
@@ -465,7 +533,7 @@ class API(BaseHTTPRequestHandler):
    return self.send(404,{"error":"Endpoint not found"})
  def do_PATCH(self):
   if not valid_origin(self.headers.get("Origin")): return self.send(403,{"error":"Origin is not allowed"})
-  with LOCK:
+  with LOCK, STATE_WRITE_LOCK:
    try: data=self.body()
    except ValueError as e: return self.send(400,{"error":str(e)})
    db=load(); actor=self.actor(db); path=urlparse(self.path).path

@@ -93,4 +93,4 @@ The interface uses role-specific navigation and stacked layouts on narrow screen
 
 ## AWS status
 
-No AWS resources are provisioned or claimed by this repository's local development adapter. AWS deployment, production DynamoDB/Lambda implementation, and deployed testing are separate later work.
+No AWS resources are provisioned or claimed by this repository's local development adapter. Temporary AWS staging code is prepared separately but not deployed; production DynamoDB/Lambda design and deployed testing remain later work.

@@ -29,24 +29,28 @@ The future AWS API must derive permissions from verified Cognito identity and
 server-managed role assignments, never from a role selected in the browser.
 The local session format is not a Cognito integration.
 
-### Deferred AWS target
+### Temporary AWS staging target (prepared, not deployed)
 
 ```mermaid
 flowchart LR
     Browser["Responsive web app<br/>React + Vite + TypeScript"]
-    Hosting["AWS Amplify<br/>(not deployed)"]
-    Gateway["Amazon API Gateway<br/>(not configured)"]
-    Lambda["Python Lambda API<br/>(not implemented)"]
-    DB[("Amazon DynamoDB<br/>(not configured)")]
+    CDN["CloudFront Free plan<br/>private S3 origin"]
+    Auth["Amazon Cognito<br/>self-sign-up; no email verification"]
+    Gateway["API Gateway HTTP API<br/>Cognito JWT authorizer"]
+    Lambda["Python Lambda API"]
+    DB[("Provisioned DynamoDB<br/>single staging state document")]
 
-    Browser -. "future hosting" .-> Hosting
-    Hosting -. "future HTTPS API" .-> Gateway
-    Gateway -. "future invocation" .-> Lambda
-    Lambda -. "future transactions / conditions" .-> DB
+    Browser --> CDN
+    Browser --> Auth
+    CDN --> Gateway
+    Gateway --> Lambda
+    Lambda --> DB
 ```
 
-The target diagram is a deployment plan, not a claim that AWS resources have
-been provisioned or tested.
+This is a temporary stakeholder-review design, not a production architecture.
+The deployment scripts are prepared, but AWS resources have not been
+provisioned. Use synthetic data only. Shelter accounts require coordinator
+approval; the first coordinator is bootstrapped separately.
 
 ## AI feature direction
 
@@ -62,14 +66,15 @@ Both features remain advisory: they must not create requests, allocate stock,
 or change deliveries without a user's explicit action. Coordinator summaries
 should identify the underlying operational facts and their freshness.
 
-## Target AWS architecture
-- Amplify hosts the responsive React application.
-- API Gateway exposes a modular Python Lambda API.
-- DynamoDB stores inventory lots, versioned shelter requests, allocations, pickup tasks, deliveries, and audit events.
-- State-changing operations validate actor and role server-side. Inventory allocation uses DynamoDB transactions; pickup claims use a conditional write on the authoritative task item.
+## AWS staging boundary
+- CloudFront serves the static app from a private S3 bucket and applies the CloudFront Free plan's attached WAF rate limit.
+- API Gateway HTTP API routes `/api/*` to Lambda, with a 5-request/second target throttle and 20-request burst. A Cognito JWT authorizer protects application routes; the Lambda also verifies the ID token and derives roles from server-managed profiles.
+- Cognito self-sign-up is auto-confirmed for temporary staging without email verification. Do not use real or sensitive user data.
+- DynamoDB stores a single JSON state document behind a distributed write lock. This preserves current workflow behavior for low-volume synthetic staging; it is not the scalable production data model.
+- The HTTP API allowance is 1 million requests per month for up to 12 months for eligible new accounts. Hyderabad overage pricing is currently $1.05 per million requests, with possible data-transfer charges. The throttle is a best-effort rate limit, not a monthly spending cap. Recheck account eligibility and pricing immediately before deployment; never upgrade the Free plan without explicit approval.
 
 ## Local development
-The local backend is a development adapter with persistent JSON storage and backend-managed cookie sessions, for functional iteration without AWS access. It is not the production data store or Cognito integration. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
+The local backend is a development adapter with persistent JSON storage and backend-managed cookie sessions, for functional iteration without AWS access. It is not the staging data store or Cognito integration. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
 
 The adapter currently demonstrates:
 - register-then-verify donation lots;
@@ -89,4 +94,4 @@ The local adapter authenticates accounts using salted password hashes and opaque
 The local API enforces role checks and shelter ownership for shelter request reads/updates. Shelter receipt confirmation accepts an actual received quantity and records discrepancies against the delivered quantity.
 
 ## AWS account and cost gate
-No AWS resource has been created. Before deployment, inspect configured region, account permissions, credits/billing, and costs for Amplify, API Gateway, Lambda, and DynamoDB. Do not provision paid resources until this check is complete.
+Read-only checks confirmed the configured Hyderabad region and an active AWS Free plan. No AWS resources have been created. The deployment script refuses to provision with root credentials. Before deployment, configure a named IAM principal, recheck plan status, credits, regional pricing, and free-tier eligibility, then review and explicitly approve the deployment.

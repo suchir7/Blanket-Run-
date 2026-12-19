@@ -1,4 +1,6 @@
-const API = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`
+import { clearCognitoSession, cognitoEnabled, getCognitoIdToken, refreshCognitoSession } from './cognito'
+
+const API = import.meta.env.VITE_API_URL || (cognitoEnabled?'/api':`http://${window.location.hostname}:8000`)
 
 export type Account = {
  id: string
@@ -16,20 +18,31 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path:string, init:RequestInit={}):Promise<T>{
- const headers=new Headers(init.headers)
- if(!headers.has('Content-Type'))headers.set('Content-Type','application/json')
- let response:Response
- try{
-  response=await fetch(`${API}${path}`,{...init,headers,credentials:'include'})
- }catch(error){
-  throw new Error(error instanceof Error?`Could not reach the Blanket Run API: ${error.message}`:'Could not reach the Blanket Run API')
+ const send=async(retry:boolean):Promise<Response>=>{
+  const headers=new Headers(init.headers)
+  if(!headers.has('Content-Type'))headers.set('Content-Type','application/json')
+  if(cognitoEnabled){
+   const token=getCognitoIdToken()
+   if(token)headers.set('Authorization',`Bearer ${token}`)
+   else headers.delete('Authorization')
+  }
+  let response:Response
+  try{
+   response=await fetch(`${API}${path}`,{...init,headers,credentials:cognitoEnabled?'omit':'include'})
+  }catch(error){
+   throw new Error(error instanceof Error?`Could not reach the Blanket Run API: ${error.message}`:'Could not reach the Blanket Run API')
+  }
+  if(cognitoEnabled&&response.status===401&&retry&&await refreshCognitoSession())return send(false)
+  return response
  }
+ const response=await send(true)
  let data:{error?:string}
  try{data=await response.json()}catch{
   if(response.ok)throw new Error('The server returned an unreadable response')
   data={error:'The server returned an unreadable error response'}
  }
  if(!response.ok){
+  if(cognitoEnabled&&(response.status===401||path==='/auth/me'&&response.status===403))clearCognitoSession()
   if(response.status===401&&!path.startsWith('/auth/'))window.dispatchEvent(new Event('blanket:unauthorized'))
   throw new ApiError(data.error||`Request failed (${response.status})`,response.status)
  }

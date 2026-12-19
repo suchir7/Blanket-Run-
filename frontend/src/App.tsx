@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { api, ApiError, type Account, type Lot, type RequestItem, type Task } from './api'
+import { clearCognitoSession, cognitoEnabled, signInCognito, signUpCognito } from './cognito'
 import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Boxes, Check, ChevronDown, CircleAlert, Clock3, HeartHandshake, Layers3, LogOut, MapPin, Menu, PackageCheck, Plus, RefreshCw, ShieldCheck, Snowflake, Sparkles, Truck, Users, X } from 'lucide-react'
 type Summary={blankets:number;jackets:number;available:number;reserved:number;urgent:number;activeRequests:number;availableTasks:number;claimedTasks:number;inTransit:number;conflicts:number}
 const money=(n:number)=>new Intl.NumberFormat('en-IN').format(n)
@@ -47,6 +48,7 @@ export default function App(){
  const activeTasks=account?.role==='volunteer'?(workspace==='My route'?mine:available):board
  const filteredRequests=useMemo(()=>requests,[requests])
  const logout=async()=>{
+  if(cognitoEnabled){clearCognitoSession();setAccount(null);setAccessRequests([]);return}
   try{await api('/auth/logout',{method:'POST',body:JSON.stringify({})});setAccount(null);setAccessRequests([])}
   catch(e){setToast(e instanceof Error?e.message:'Could not sign out')}
  }
@@ -64,7 +66,7 @@ export default function App(){
  <main className="main" id="overview"><header className="topbar"><button className="mobile-menu" aria-label="Open navigation menu" aria-expanded={mobile} onClick={()=>setMobile(!mobile)}><Menu/></button><div className="breadcrumb">Operations <span>/</span> <b>{workspace}</b></div><div className="top-actions"><button className="icon-btn" title="Refresh data" onClick={load}><RefreshCw size={17}/></button><button className="icon-btn notification" title="Notifications"><Bell size={17}/><i/></button><div className="top-divider"/><span className="signed-in-user">{account.name} · {account.role}</span><button className="signout-btn" aria-label="Sign out" onClick={logout}><LogOut size={14}/><span>Sign out</span></button></div></header>
  {error?<div className="error-banner"><CircleAlert/><div><b>Can't reach the Blanket Run API</b><span>{error} — start `python app.py` in the backend folder.</span></div><button onClick={load}><RefreshCw size={15}/> Retry</button></div>:null}
  {loading&&(account.role!=='coordinator'||!summary)?<div className="content"><div className="loading-card">Loading workspace…</div></div>:account.role==='volunteer'?<VolunteerWorkspace workspace={workspace} setWorkspace={setWorkspace} tasks={activeTasks} loading={loading} busy={busy} action={action}/>:account.role==='shelter'?<ShelterWorkspace account={account} workspace={workspace} requests={filteredRequests.filter(r=>r.shelter===account.name)} pending={pendingDeliveries} loading={loading} busy={busy} action={action} setModal={setModal} setEditing={setEditing}/>:<Coordinator account={account} workspace={workspace} setWorkspace={setWorkspace} summary={summary} lots={lots} pendingLots={pendingLots} requests={filteredRequests} tasks={activeTasks} events={events} accessRequests={accessRequests} loading={loading} setModal={setModal} busy={busy} action={action}/>}
- <footer><span>Blanket Run <b>·</b> Get warmth where it's needed.</span><span>Authenticated local API · Seeded inventory data</span></footer></main>
+ <footer><span>Blanket Run <b>·</b> Get warmth where it's needed.</span><span>{cognitoEnabled?'AWS staging · Synthetic data only':'Authenticated local API · Seeded inventory data'}</span></footer></main>
  {modal&& (modal==='edit'?<RequestEditModal request={editing} onClose={()=>{setModal(null);setEditing(null)}} onSaved={async()=>{setModal(null);setEditing(null);setToast('Request updated');await load()}}/>:<Modal account={account} kind={modal} request={editing} onClose={()=>{setModal(null);setEditing(null)}} onSaved={async()=>{setModal(null);setEditing(null);setToast('Your update is in the system');await load()}}/>)}{toast&&<div className="toast"><span><Check size={16}/></span>{toast}<button onClick={()=>setToast('')}><X size={14}/></button></div>}</div>
 }
 function AuthExperience({serviceError,onAuthenticated}:{serviceError:string;onAuthenticated:(account:Account)=>void}){
@@ -82,17 +84,39 @@ function AuthExperience({serviceError,onAuthenticated}:{serviceError:string;onAu
   }
   setSaving(true);setError('');setNotice('')
   try{
-   const result=await api<{user:Account;message?:string}>(mode==='signin'?'/auth/signin':'/auth/signup',{
-    method:'POST',
-    body:JSON.stringify(mode==='signin'
-     ?{email:values.get('email'),password:values.get('password')}
-     :{accountType,name:values.get('name'),email:values.get('email'),password:values.get('password')})
-   })
+   const email=String(values.get('email')||'')
+   const password=String(values.get('password')||'')
+   let result:{user:Account;message?:string}
+   if(cognitoEnabled){
+    if(mode==='signin'){
+     await signInCognito(email,password)
+     result=await api<{user:Account}>('/auth/me')
+    }else{
+     await signUpCognito(String(values.get('name')||''),email,password)
+     result=await api<{user:Account;message?:string}>('/auth/signup',{
+      method:'POST',
+      body:JSON.stringify({accountType})
+     })
+    }
+   }else{
+    result=await api<{user:Account;message?:string}>(mode==='signin'?'/auth/signin':'/auth/signup',{
+     method:'POST',
+     body:JSON.stringify(mode==='signin'
+      ?{email,password}
+      :{accountType,name:values.get('name'),email,password})
+    })
+   }
    if(result.user.status==='pending_approval'){
+    if(cognitoEnabled)clearCognitoSession()
     setMode('signin')
     setNotice(result.message||'Shelter access is pending coordinator approval.')
    }else onAuthenticated(result.user)
-  }catch(error){setError(error instanceof Error?error.message:'Could not authenticate')}
+  }catch(error){
+   if(error instanceof ApiError&&error.status===403&&error.message.toLowerCase().includes('approval')){
+    setNotice(error.message)
+    setError('')
+   }else setError(error instanceof Error?error.message:'Could not authenticate')
+  }
   finally{form.reset();setSaving(false)}
  }
  return <main className="auth-page">
@@ -111,7 +135,7 @@ function AuthExperience({serviceError,onAuthenticated}:{serviceError:string;onAu
    <small className="auth-story-footer">Built for practical, community-led winter response.</small>
   </section>
   <section className="auth-panel" aria-labelledby="auth-heading">
-   <div className="auth-panel-head"><span className="auth-status"><i/> LOCAL ACCOUNT SERVICE</span><span className="auth-region">DELHI NCR</span></div>
+   <div className="auth-panel-head"><span className="auth-status"><i/> {cognitoEnabled?'AWS COGNITO STAGING':'LOCAL ACCOUNT SERVICE'}</span><span className="auth-region">DELHI NCR</span></div>
    <div className="auth-card">
     <div className="auth-card-heading"><div className="auth-emblem"><ShieldCheck size={19}/></div><h2 id="auth-heading">{mode==='signin'?'Welcome back':'Join the response'}</h2><p>{mode==='signin'?'Sign in to continue coordinating winter relief.':'Choose how you would like to help your community.'}</p></div>
     <div className="auth-tabs" role="group" aria-label="Account access">
@@ -143,10 +167,10 @@ function AuthExperience({serviceError,onAuthenticated}:{serviceError:string;onAu
     {error&&<p className="auth-notice auth-error" role="alert">{error}</p>}
     {serviceError&&<p className="auth-notice auth-error" role="alert">{serviceError}</p>}
     {notice&&<p className="auth-notice" role="status">{notice}</p>}
-    <p className="auth-security-note"><ShieldCheck size={15}/> Local accounts use the backend. Passwords are hashed; account access is role-checked by the API.</p>
-    <p className="auth-approval-foot">Volunteer signup is open. Shelter access requires approval. Forgot your password? Contact your coordinator.</p>
+    <p className="auth-security-note"><ShieldCheck size={15}/>{cognitoEnabled?'Cognito handles passwords; the API verifies signed tokens and enforces account roles.':'Local accounts use the backend. Passwords are hashed; account access is role-checked by the API.'}</p>
+    <p className="auth-approval-foot">{cognitoEnabled?'Temporary staging skips email verification; use synthetic data only.':'Volunteer signup is open.'} Shelter access requires approval. Forgot your password? Contact your coordinator.</p>
    </div>
-   <footer className="auth-footer"><span>Blanket Run · Winter relief, in motion</span><span>Cognito integration planned</span></footer>
+   <footer className="auth-footer"><span>Blanket Run · Winter relief, in motion</span><span>{cognitoEnabled?'Temporary staging · synthetic data only':'Cognito integration planned'}</span></footer>
   </section>
  </main>
 }

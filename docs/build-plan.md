@@ -9,7 +9,7 @@ commands, see the [local development guide](local-development.md).
 | --- | --- | --- |
 | Local MVP | **Complete** | Authenticated volunteer, shelter, and coordinator workflows run against the local API. |
 | Acceptance review | **Pending** | Stakeholder review, physical-device checks, and any event-specific requirements. |
-| AWS deployment | **Deferred** | Start after repository and AWS account, region, and cost expectations are confirmed. |
+| AWS deployment | **Prepared; not deployed** | Hyderabad HTTP API staging design, infrastructure, and guarded scripts are ready for review; root credentials are blocked. |
 
 ## 1. Local MVP — complete
 
@@ -34,17 +34,25 @@ data. The request parser is deterministic, not a hosted AI feature.
 
 Resolve feedback from this review before treating the local MVP as accepted.
 
-## 3. AWS deployment — deferred
+## 3. AWS staging deployment — prepared; not deployed
 
-No AWS services are configured or deployed. Begin this stage only after
-confirming the AWS account, target region, access permissions, and expected
-costs.
+No AWS resources are provisioned. The proposed temporary staging design uses
+CloudFront with private S3, Cognito, API Gateway HTTP API, Lambda, and
+provisioned DynamoDB in Hyderabad. Deploy only after configuring a named IAM
+principal and rechecking the account plan, regional eligibility, and costs.
 
 ### Cost guardrails
 
 - Treat free-tier eligibility and the stated budget as hard constraints. Check
   current regional pricing and the account's free-tier status before choosing
   or creating a service; free-tier allowances are not a guarantee of zero cost.
+- API Gateway HTTP API has a 1 million requests/month free allowance for up to
+  12 months for eligible new AWS accounts. The current Hyderabad public rate
+  for additional HTTP API requests is $1.05 per million, before data transfer.
+  HTTP APIs have no hard monthly request quota; API Gateway throttling and the
+  WAF per-IP limit are not spending caps. Recheck the account's remaining
+  credits before deployment.
+  Never upgrade the Free plan or rely on credits for ongoing use.
 - Prefer the smallest managed/serverless design that meets the review needs.
   Avoid idle compute, NAT gateways, always-on databases, and paid AI services
   unless there is a demonstrated need and explicit approval.
@@ -55,16 +63,16 @@ costs.
 - Do not provision resources until the service plan, estimated costs, and
   region have been reviewed and approved.
 
-1. Agree on the production identity and authorization design using Amazon
-   Cognito; preserve server-managed roles and shelter approval rules.
-2. Design and implement the production API on API Gateway and Lambda, with
-   DynamoDB persistence and appropriate conditional writes/transactions.
+1. Configure and verify a named IAM deployment principal; the deployment
+   script intentionally refuses the AWS root identity.
+2. Obtain explicit approval, then deploy the temporary synthetic-data stack
+   using `infra/deploy-staging.ps1`; review and test the deployed flows.
 3. Decide how local data should be migrated or replaced; do not treat seeded
    development data as production records.
-4. Configure frontend hosting, such as Amplify, and environment-specific
-   settings.
-5. Test deployed authentication, authorization, workflow invariants, logging,
+4. Test deployed authentication, authorization, workflow invariants, logging,
    and operational recovery before release.
+5. Remove temporary resources after stakeholder review with
+   `infra/remove-staging.ps1`, then verify cleanup in the AWS console.
 
 Optional hosted AI features, including a model-backed request assistant, belong
 in a later, separately scoped phase. They must retain human review and must

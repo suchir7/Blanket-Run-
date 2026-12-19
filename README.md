@@ -5,7 +5,7 @@
 Blanket Run helps community teams verify winter supplies, respond to shelter
 needs, and coordinate accountable volunteer deliveries.
 
-> **Project status:** Local-first MVP complete · AWS deployment not started
+> **Project status:** Local-first MVP complete · AWS staging prepared, not deployed
 
 ## What it does
 
@@ -91,7 +91,7 @@ provisioned. Inventory and requests begin with seeded local data. The request
 assistant currently uses a deterministic parser rather than a hosted AI
 service.
 
-For the planned AWS boundary and implementation status, see the
+For the temporary AWS staging boundary and implementation status, see the
 [architecture notes](docs/architecture.md) and the separate
 [build plan](docs/build-plan.md).
 
@@ -101,6 +101,7 @@ For the planned AWS boundary and implementation status, see the
 backend/      Python API and API tests
 frontend/     React web application
 docs/         Local setup, architecture, and build plan
+infra/        AWS staging templates and guarded deployment/cleanup scripts
 ```
 
 ## Documentation
