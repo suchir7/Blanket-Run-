@@ -13,8 +13,15 @@ $RepositoryRoot = Split-Path -Parent $PSScriptRoot
 
 function Invoke-AwsCli {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
-    $output = & aws @Arguments --no-cli-pager 2>&1
-    $exitCode = $LASTEXITCODE
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & aws @Arguments --no-cli-pager 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
     if ($exitCode -ne 0) {
         throw "AWS CLI failed ($exitCode): $($output -join [Environment]::NewLine)"
     }
