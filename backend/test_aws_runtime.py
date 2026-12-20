@@ -24,7 +24,7 @@ class AwsRuntimeTest(unittest.TestCase):
         self.assertEqual(json.loads(response["body"]), {"ok": True, "mode": "aws-staging"})
 
     def test_cors_allows_configured_frontend_origin_and_authorization_header(self):
-        origin = "https://review.example.cloudfront.net"
+        origin = "https://review.example.test"
         with patch.dict("os.environ", {"BLANKET_ALLOWED_ORIGINS": origin}):
             response = aws_runtime.lambda_handler(
                 event("OPTIONS", "/inventory", headers={"origin": origin}), None
@@ -42,10 +42,13 @@ class AwsRuntimeTest(unittest.TestCase):
             response = aws_runtime.lambda_handler(event("GET", "/api/auth/me"), None)
         self.assertEqual(response["statusCode"], 401)
 
-    def test_cloudfront_origin_is_the_only_cloud_origin_allowed(self):
-        with patch.dict("os.environ", {"AWS_LAMBDA_FUNCTION_NAME": "staging-api"}):
-            valid = app.valid_origin("https://d123456789.cloudfront.net")
-            invalid = app.valid_origin("https://untrusted.example.org")
+    def test_only_the_configured_github_pages_origin_is_allowed(self):
+        with patch.dict("os.environ", {
+            "AWS_LAMBDA_FUNCTION_NAME": "staging-api",
+            "BLANKET_ALLOWED_ORIGINS": "https://suchir7.github.io",
+        }):
+            valid = app.valid_origin("https://suchir7.github.io")
+            invalid = app.valid_origin("https://preview.example.net")
         self.assertTrue(valid)
         self.assertFalse(invalid)
 

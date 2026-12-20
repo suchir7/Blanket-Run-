@@ -6,9 +6,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $Profile = 'blanket-run-staging'
 $Region = 'ap-south-2'
-$PlanRegion = 'us-east-1'
 $MainStack = 'blanket-run-staging'
-$WafStack = 'blanket-run-staging-waf'
+$GitHubRepository = 'suchir7/Blanket-Run-'
+$GitHubPagesEndpoint = 'repos/suchir7/Blanket-Run-/pages'
+$FrontendOrigin = 'https://suchir7.github.io'
+$FrontendUrl = 'https://suchir7.github.io/Blanket-Run-/'
+$GitHubVariableNames = @('VITE_API_URL', 'VITE_COGNITO_REGION', 'VITE_COGNITO_USER_POOL_ID', 'VITE_COGNITO_CLIENT_ID')
 $RepositoryRoot = Split-Path -Parent $PSScriptRoot
 
 function Invoke-AwsCli {
@@ -31,6 +34,29 @@ function Invoke-AwsCli {
 function Invoke-AwsJson {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
     $output = Invoke-AwsCli $Arguments
+    return (($output -join [Environment]::NewLine) | ConvertFrom-Json)
+}
+
+function Invoke-GhCli {
+    param([Parameter(Mandatory = $true)][string[]]$Arguments)
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & gh @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($exitCode -ne 0) {
+        throw "GitHub CLI failed ($exitCode): $($output -join [Environment]::NewLine)"
+    }
+    return $output
+}
+
+function Invoke-GhJson {
+    param([Parameter(Mandatory = $true)][string[]]$Arguments)
+    $output = Invoke-GhCli $Arguments
     return (($output -join [Environment]::NewLine) | ConvertFrom-Json)
 }
 
@@ -82,30 +108,12 @@ function Get-StackOutput {
     return $output[0].OutputValue
 }
 
-function Cancel-FreeSubscription {
-    param([string]$SubscriptionArn)
-    if (-not $SubscriptionArn) { return }
-    $details = Invoke-AwsJson @(
-        'pricing-plan-manager', 'get-subscription', '--arn', $SubscriptionArn,
-        '--profile', $Profile, '--region', $PlanRegion, '--output', 'json'
-    )
-    $subscription = $details.subscription
-    if ($subscription.planTier -ne 'FREE') {
-        throw "Refusing to cancel non-free CloudFront plan '$($subscription.planTier)'."
-    }
-    Invoke-AwsCli @(
-        'pricing-plan-manager', 'cancel-subscription',
-        '--arn', $SubscriptionArn, '--if-match', $subscription.eTag,
-        '--profile', $Profile, '--region', $PlanRegion
-    ) | Out-Null
-}
-
 if (-not $Execute) {
     Write-Output 'Dry run only. This script creates AWS resources only when run with -Execute and the confirmation phrase DEPLOY.'
     Write-Output 'When using the AWS root identity, deployment also requires the explicit -AllowRoot switch.'
-    Write-Output 'Plan: ap-south-2 HTTP API, Cognito, provisioned DynamoDB, private S3, and CloudFront Free plan with a WAF rate limit.'
-    Write-Output 'The HTTP API has a 1M requests/month free allowance for the first 12 months; excess Hyderabad requests are currently $1.05 per million, before data transfer.'
-    Write-Output 'Email verification, SMS, custom domains, NAT, paid AI, and long-retention logs are excluded.'
+    Write-Output 'Plan: GitHub Pages HTTPS frontend with a Hyderabad API Gateway HTTP API, Cognito, Lambda, and provisioned DynamoDB.'
+    Write-Output 'The HTTP API has a 1M requests/month free allowance for eligible accounts; Hyderabad excess requests are currently $1.05 per million, before data transfer.'
+    Write-Output 'No CloudFront, EC2, email verification, SMS, custom domains, NAT, paid AI, or long-retention logs.'
     return
 }
 
@@ -123,19 +131,30 @@ if ($accountPlan.accountPlanType -ne 'FREE' -or $accountPlan.accountPlanStatus -
 }
 Write-Output "Authenticated AWS account $($identity.Account); Free plan expires $($accountPlan.accountPlanExpirationDate)."
 
-if ((Test-StackExists $MainStack $Region) -or (Test-StackExists $WafStack $PlanRegion)) {
+if (Test-StackExists $MainStack $Region) {
     throw 'A stack with the staging name already exists. Inspect it before deploying; this script will not update an existing environment.'
 }
 
-$plans = Invoke-AwsJson @(
-    'pricing-plan-manager', 'list-subscriptions',
-    '--profile', $Profile, '--region', $PlanRegion, '--output', 'json'
-)
-$freeCloudFrontPlans = @($plans.subscriptionSummaries | Where-Object {
-    $_.planFamily -eq 'CloudFront' -and $_.planTier -eq 'FREE'
-})
-if ($freeCloudFrontPlans.Count -ge 3) {
-    throw 'The AWS account already has the maximum of three CloudFront Free plan subscriptions.'
+$workflowList = Invoke-GhJson @('workflow', 'list', '--repo', $GitHubRepository, '--json', 'path,state')
+$matchingWorkflows = @($workflowList | Where-Object { $_.path -eq '.github/workflows/deploy-pages.yml' -and $_.state -eq 'active' })
+if ($matchingWorkflows.Count -eq 0) {
+    throw "Push .github/workflows/deploy-pages.yml to the default branch of $GitHubRepository before deploying."
+}
+$repositoryVariables = Invoke-GhJson @('variable', 'list', '--repo', $GitHubRepository, '--json', 'name')
+$conflictingVariables = @($repositoryVariables | Where-Object { $_.name -in $GitHubVariableNames })
+if ($conflictingVariables.Count -gt 0) {
+    throw "Repository variables already exist ($($conflictingVariables.name -join ', ')); inspect them before deployment."
+}
+
+$pagesResult = & gh api $GitHubPagesEndpoint 2>&1
+$pagesExitCode = $LASTEXITCODE
+$pagesSiteAlreadyEnabled = $pagesExitCode -eq 0
+$pagesJson = $pagesResult -join ''
+if ($pagesExitCode -ne 0 -and ($pagesResult -join ' ') -notmatch 'Not Found|404') {
+    throw "Could not inspect GitHub Pages settings: $($pagesResult -join [Environment]::NewLine)"
+}
+if ($pagesSiteAlreadyEnabled -and $pagesJson -notmatch '"build_type"\s*:\s*"workflow"') {
+    throw 'GitHub Pages is already enabled with a different publishing source; inspect the repository settings before deployment.'
 }
 
 $confirmation = Read-Host 'This deploys the reviewed temporary staging stack. Type DEPLOY to proceed'
@@ -145,14 +164,9 @@ if ($confirmation -cne 'DEPLOY') {
 
 $packageRoot = Join-Path $env:TEMP ('blanket-run-api-' + [guid]::NewGuid().ToString('N'))
 $packageZip = Join-Path $env:TEMP ('blanket-run-api-' + [guid]::NewGuid().ToString('N') + '.zip')
-$subscriptionArn = $null
 $mainStackCreated = $false
-$wafStackCreated = $false
-$environmentKeys = @('VITE_API_URL', 'VITE_COGNITO_REGION', 'VITE_COGNITO_USER_POOL_ID', 'VITE_COGNITO_CLIENT_ID')
-$previousEnvironment = @{}
-foreach ($key in $environmentKeys) {
-    $previousEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
-}
+$pagesSiteCreated = $false
+$createdVariables = @()
 
 try {
     New-Item -ItemType Directory -Path $packageRoot | Out-Null
@@ -164,48 +178,15 @@ try {
     }
     Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $packageZip
 
-    $wafStackCreated = $true
-    Invoke-AwsCli @(
-        'cloudformation', 'deploy', '--template-file', (Join-Path $PSScriptRoot 'waf.yaml'),
-        '--stack-name', $WafStack, '--profile', $Profile, '--region', $PlanRegion
-    ) | Out-Null
-    $webAclArn = Get-StackOutput $WafStack $PlanRegion 'WebAclArn'
-
     $mainStackCreated = $true
     Invoke-AwsCli @(
         'cloudformation', 'deploy', '--template-file', (Join-Path $PSScriptRoot 'staging.yaml'),
-        '--stack-name', $MainStack, '--parameter-overrides', "WebAclArn=$webAclArn", 'BackendCodeKey=NONE',
+        '--stack-name', $MainStack, '--parameter-overrides',
+        "FrontendOrigin=$FrontendOrigin", 'BackendCodeKey=NONE',
         '--capabilities', 'CAPABILITY_IAM', '--profile', $Profile, '--region', $Region
     ) | Out-Null
 
-    $distributionId = Get-StackOutput $MainStack $Region 'CloudFrontDistributionId'
-    $distributionArn = Invoke-AwsCli @(
-        'cloudfront', 'get-distribution', '--id', $distributionId,
-        '--profile', $Profile, '--query', 'Distribution.ARN', '--output', 'text'
-    )
-    $subscriptionResult = Invoke-AwsJson @(
-        'pricing-plan-manager', 'create-subscription',
-        '--plan-family', 'CloudFront', '--plan-tier', 'FREE',
-        '--resource-arns', $distributionArn, $webAclArn,
-        '--approval-mode', 'IMMEDIATE', '--client-token', [guid]::NewGuid().ToString('N'),
-        '--profile', $Profile, '--region', $PlanRegion, '--output', 'json'
-    )
-    $subscriptionArn = $subscriptionResult.subscription.arn
-    $status = $subscriptionResult.subscription.status
-    $deadline = (Get-Date).AddMinutes(10)
-    while ($status -eq 'SYNC_IN_PROGRESS' -and (Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 15
-        $subscriptionResult = Invoke-AwsJson @(
-            'pricing-plan-manager', 'get-subscription', '--arn', $subscriptionArn,
-            '--profile', $Profile, '--region', $PlanRegion, '--output', 'json'
-        )
-        $status = $subscriptionResult.subscription.status
-    }
-    if ($status -ne 'ACTIVE') {
-        throw "CloudFront Free plan did not become active (status: $status)."
-    }
-
-    $bucket = Get-StackOutput $MainStack $Region 'FrontendBucketName'
+    $bucket = Get-StackOutput $MainStack $Region 'DeploymentBucketName'
     Invoke-AwsCli @(
         's3', 'cp', $packageZip, "s3://$bucket/deployment/backend.zip",
         '--profile', $Profile, '--region', $Region
@@ -213,36 +194,55 @@ try {
     Invoke-AwsCli @(
         'cloudformation', 'deploy', '--template-file', (Join-Path $PSScriptRoot 'staging.yaml'),
         '--stack-name', $MainStack, '--parameter-overrides',
-        "WebAclArn=$webAclArn", 'BackendCodeKey=deployment/backend.zip',
+        "FrontendOrigin=$FrontendOrigin", 'BackendCodeKey=deployment/backend.zip',
         '--capabilities', 'CAPABILITY_IAM', '--profile', $Profile, '--region', $Region
     ) | Out-Null
 
-    $env:VITE_API_URL = '/api'
-    $env:VITE_COGNITO_REGION = $Region
-    $env:VITE_COGNITO_USER_POOL_ID = Get-StackOutput $MainStack $Region 'UserPoolId'
-    $env:VITE_COGNITO_CLIENT_ID = Get-StackOutput $MainStack $Region 'UserPoolClientId'
-    Push-Location (Join-Path $RepositoryRoot 'frontend')
-    try {
-        & npm run build
-        if ($LASTEXITCODE -ne 0) { throw 'Frontend production build failed.' }
+    $apiEndpoint = Get-StackOutput $MainStack $Region 'ApiGatewayEndpoint'
+    $poolId = Get-StackOutput $MainStack $Region 'UserPoolId'
+    $clientId = Get-StackOutput $MainStack $Region 'UserPoolClientId'
+    $variables = @{
+        VITE_API_URL = $apiEndpoint
+        VITE_COGNITO_REGION = $Region
+        VITE_COGNITO_USER_POOL_ID = $poolId
+        VITE_COGNITO_CLIENT_ID = $clientId
     }
-    finally {
-        Pop-Location
+    foreach ($name in $GitHubVariableNames) {
+        Invoke-GhCli @('variable', 'set', $name, '--repo', $GitHubRepository, '--body', $variables[$name]) | Out-Null
+        $createdVariables += $name
     }
-    Invoke-AwsCli @(
-        's3', 'sync', (Join-Path $RepositoryRoot 'frontend\dist'), "s3://$bucket/frontend/",
-        '--delete', '--profile', $Profile, '--region', $Region
-    ) | Out-Null
-    Invoke-AwsCli @(
-        'cloudfront', 'create-invalidation', '--distribution-id', $distributionId,
-        '--paths', '/*', '--profile', $Profile
-    ) | Out-Null
+    if (-not $pagesSiteAlreadyEnabled) {
+        Invoke-GhCli @('api', '--method', 'POST', $GitHubPagesEndpoint, '--field', 'build_type=workflow') | Out-Null
+        $pagesSiteCreated = $true
+    }
+    elseif (($pagesResult -join '') -notmatch '"build_type"\s*:\s*"workflow"') {
+        Invoke-GhCli @('api', '--method', 'PUT', $GitHubPagesEndpoint, '--field', 'build_type=workflow') | Out-Null
+    }
 
-    Write-Output "Staging site: https://$(Get-StackOutput $MainStack $Region 'CloudFrontDomainName')"
+    $workflowTriggeredAt = (Get-Date).ToUniversalTime()
+    Invoke-GhCli @('workflow', 'run', 'deploy-pages.yml', '--repo', $GitHubRepository, '--ref', 'main') | Out-Null
+    $deadline = (Get-Date).AddMinutes(10)
+    $run = $null
+    do {
+        Start-Sleep -Seconds 10
+        $runs = Invoke-GhJson @(
+            'run', 'list', '--workflow', 'deploy-pages.yml', '--repo', $GitHubRepository,
+            '--branch', 'main', '--limit', '5', '--json', 'databaseId,status,conclusion,url,createdAt'
+        )
+        $run = @($runs | Where-Object { ([datetime]$_.createdAt).ToUniversalTime() -ge $workflowTriggeredAt } | Select-Object -First 1)
+    } while ((-not $run -or $run.status -ne 'completed') -and (Get-Date) -lt $deadline)
+    if (-not $run -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') {
+        if ($run) { Write-Warning "GitHub Pages workflow: $($run.url) ($($run.status)/$($run.conclusion))" }
+        throw 'GitHub Pages deployment did not complete successfully within 10 minutes.'
+    }
+
+    Write-Output "Staging site: $FrontendUrl"
+    Write-Output "Backend API: $apiEndpoint"
     Write-Output "Create the first coordinator with backend\bootstrap_admin.py; no password is stored in this repository."
 }
 catch {
     $deploymentError = $_
+    $cleanupErrors = @()
     try {
         if ($mainStackCreated -and (Test-StackExists $MainStack $Region)) {
             try {
@@ -260,22 +260,31 @@ catch {
                 Write-Warning "Could not read failed stack events before cleanup: $_"
             }
         }
-        if ($subscriptionArn) { Cancel-FreeSubscription $subscriptionArn }
         if ($mainStackCreated) {
             Empty-StackBuckets $MainStack $Region
             Remove-StackIfPresent $MainStack $Region
         }
-        if ($wafStackCreated) { Remove-StackIfPresent $WafStack $PlanRegion }
     }
     catch {
-        throw "Deployment failed: $deploymentError Automatic cleanup also failed: $_"
+        $cleanupErrors += "AWS cleanup failed: $_"
+    }
+    try {
+        foreach ($name in $createdVariables) {
+            Invoke-GhCli @('variable', 'delete', $name, '--repo', $GitHubRepository) | Out-Null
+        }
+        if ($pagesSiteCreated) {
+            Invoke-GhCli @('api', '--method', 'DELETE', $GitHubPagesEndpoint) | Out-Null
+        }
+    }
+    catch {
+        $cleanupErrors += "GitHub Pages cleanup failed: $_"
+    }
+    if ($cleanupErrors.Count -gt 0) {
+        throw "Deployment failed: $deploymentError Automatic cleanup errors: $($cleanupErrors -join '; ')"
     }
     throw $deploymentError
 }
 finally {
-    foreach ($key in $environmentKeys) {
-        [Environment]::SetEnvironmentVariable($key, $previousEnvironment[$key], 'Process')
-    }
     if (Test-Path -LiteralPath $packageZip) {
         Remove-Item -LiteralPath $packageZip -Force
     }

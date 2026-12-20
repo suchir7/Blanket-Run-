@@ -140,9 +140,6 @@ def valid_origin(origin):
  if not origin: return True
  allowed={value.strip() for value in os.environ.get("BLANKET_ALLOWED_ORIGINS","").split(",") if value.strip()}
  if origin in allowed: return True
- if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
-  parsed=urlsplit(origin)
-  return parsed.scheme=="https" and bool(parsed.hostname) and parsed.hostname.endswith(".cloudfront.net")
  parsed=urlsplit(origin)
  return parsed.scheme=="http" and parsed.hostname in ("localhost","127.0.0.1")
 def create_admin():

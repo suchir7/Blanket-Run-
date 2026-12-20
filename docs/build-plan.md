@@ -9,7 +9,7 @@ commands, see the [local development guide](local-development.md).
 | --- | --- | --- |
 | Local MVP | **Complete** | Authenticated volunteer, shelter, and coordinator workflows run against the local API. |
 | Acceptance review | **Pending** | Stakeholder review, physical-device checks, and any event-specific requirements. |
-| AWS deployment | **Prepared; not deployed** | Hyderabad HTTP API staging design, infrastructure, and guarded scripts are ready for review; root credentials are blocked. |
+| AWS deployment | **Prepared; not deployed** | GitHub Pages HTTPS frontend and Hyderabad serverless backend are ready for review; no resources are provisioned. |
 
 ## 1. Local MVP — complete
 
@@ -36,10 +36,13 @@ Resolve feedback from this review before treating the local MVP as accepted.
 
 ## 3. AWS staging deployment — prepared; not deployed
 
-No AWS resources are provisioned. The proposed temporary staging design uses
-CloudFront with private S3, Cognito, API Gateway HTTP API, Lambda, and
-provisioned DynamoDB in Hyderabad. Deploy only after configuring a named IAM
-principal and rechecking the account plan, regional eligibility, and costs.
+No GitHub Pages or AWS resources are provisioned. The proposed temporary
+staging design uses GitHub Pages for the HTTPS frontend and Cognito, API
+Gateway HTTP API, Lambda, and provisioned DynamoDB in Hyderabad. A private S3
+bucket stores the Lambda package only. This avoids CloudFront, whose
+distribution creation was blocked by an unresolved AWS account restriction.
+Deploy only after rechecking the account plan, regional eligibility, and
+costs.
 
 ### Cost guardrails
 
@@ -49,8 +52,8 @@ principal and rechecking the account plan, regional eligibility, and costs.
 - API Gateway HTTP API has a 1 million requests/month free allowance for up to
   12 months for eligible new AWS accounts. The current Hyderabad public rate
   for additional HTTP API requests is $1.05 per million, before data transfer.
-  HTTP APIs have no hard monthly request quota; API Gateway throttling and the
-  WAF per-IP limit are not spending caps. Recheck the account's remaining
+  HTTP APIs have no hard monthly request quota; API Gateway throttling is not a
+  spending cap. Recheck the account's remaining
   credits before deployment.
   Never upgrade the Free plan or rely on credits for ongoing use.
 - Prefer the smallest managed/serverless design that meets the review needs.
@@ -63,16 +66,18 @@ principal and rechecking the account plan, regional eligibility, and costs.
 - Do not provision resources until the service plan, estimated costs, and
   region have been reviewed and approved.
 
-1. Configure and verify a named IAM deployment principal; the deployment
-   script intentionally refuses the AWS root identity.
-2. Obtain explicit approval, then deploy the temporary synthetic-data stack
-   using `infra/deploy-staging.ps1`; review and test the deployed flows.
+1. Prefer a named IAM deployment principal; root deployment requires the
+   explicit `-AllowRoot` opt-in. Authenticate `gh` for `suchir7/Blanket-Run-`
+   and push the Pages workflow to `main`.
+2. Obtain explicit approval, then run `infra/deploy-staging.ps1 -Execute`;
+   review and test the deployed flows.
 3. Decide how local data should be migrated or replaced; do not treat seeded
    development data as production records.
 4. Test deployed authentication, authorization, workflow invariants, logging,
    and operational recovery before release.
-5. Remove temporary resources after stakeholder review with
-   `infra/remove-staging.ps1`, then verify cleanup in the AWS console.
+5. Remove the Pages site, public build variables, and temporary AWS resources
+   after stakeholder review with `infra/remove-staging.ps1 -Execute`, then
+   verify cleanup in GitHub and the AWS console.
 
 Optional hosted AI features, including a model-backed request assistant, belong
 in a later, separately scoped phase. They must retain human review and must

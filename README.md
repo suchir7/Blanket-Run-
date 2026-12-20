@@ -5,7 +5,7 @@
 Blanket Run helps community teams verify winter supplies, respond to shelter
 needs, and coordinate accountable volunteer deliveries.
 
-> **Project status:** Local-first MVP complete · AWS staging prepared, not deployed
+> **Project status:** Local-first MVP complete · GitHub Pages/AWS staging prepared, not deployed
 
 ## What it does
 
@@ -86,10 +86,10 @@ Python HTTP API. The API persists local accounts and operational data in
 sessions use an HttpOnly cookie.
 
 **Local authentication and JSON storage are for development—not production.**
-The local app is not connected to Amazon Cognito, and no AWS resources are
-provisioned. Inventory and requests begin with seeded local data. The request
-assistant currently uses a deterministic parser rather than a hosted AI
-service.
+The local app is not connected to Amazon Cognito. No GitHub Pages or AWS
+resources are provisioned. Inventory and requests begin with seeded local
+data. The request assistant currently uses a deterministic parser rather than
+a hosted AI service.
 
 For the temporary AWS staging boundary and implementation status, see the
 [architecture notes](docs/architecture.md) and the separate

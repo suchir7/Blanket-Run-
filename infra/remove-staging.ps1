@@ -5,14 +5,22 @@ param(
 $ErrorActionPreference = 'Stop'
 $Profile = 'blanket-run-staging'
 $Region = 'ap-south-2'
-$PlanRegion = 'us-east-1'
 $MainStack = 'blanket-run-staging'
-$WafStack = 'blanket-run-staging-waf'
+$GitHubRepository = 'suchir7/Blanket-Run-'
+$GitHubPagesEndpoint = 'repos/suchir7/Blanket-Run-/pages'
+$GitHubVariableNames = @('VITE_API_URL', 'VITE_COGNITO_REGION', 'VITE_COGNITO_USER_POOL_ID', 'VITE_COGNITO_CLIENT_ID')
 
 function Invoke-AwsCli {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
-    $output = & aws @Arguments --no-cli-pager 2>&1
-    $exitCode = $LASTEXITCODE
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & aws @Arguments --no-cli-pager 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
     if ($exitCode -ne 0) {
         throw "AWS CLI failed ($exitCode): $($output -join [Environment]::NewLine)"
     }
@@ -22,6 +30,29 @@ function Invoke-AwsCli {
 function Invoke-AwsJson {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
     $output = Invoke-AwsCli $Arguments
+    return (($output -join [Environment]::NewLine) | ConvertFrom-Json)
+}
+
+function Invoke-GhCli {
+    param([Parameter(Mandatory = $true)][string[]]$Arguments)
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & gh @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($exitCode -ne 0) {
+        throw "GitHub CLI failed ($exitCode): $($output -join [Environment]::NewLine)"
+    }
+    return $output
+}
+
+function Invoke-GhJson {
+    param([Parameter(Mandatory = $true)][string[]]$Arguments)
+    $output = Invoke-GhCli $Arguments
     return (($output -join [Environment]::NewLine) | ConvertFrom-Json)
 }
 
@@ -49,104 +80,43 @@ function Get-StackOutput {
     return $output[0].OutputValue
 }
 
-function Disable-Distribution {
-    param([string]$DistributionId)
-    $current = Invoke-AwsJson @(
-        'cloudfront', 'get-distribution-config', '--id', $DistributionId,
-        '--profile', $Profile, '--output', 'json'
-    )
-    if (-not $current.DistributionConfig.Enabled) { return }
-    $current.DistributionConfig.Enabled = $false
-    $configPath = Join-Path $env:TEMP ('blanket-run-cloudfront-' + [guid]::NewGuid().ToString('N') + '.json')
-    try {
-        $json = $current.DistributionConfig | ConvertTo-Json -Depth 100
-        [IO.File]::WriteAllText($configPath, $json, (New-Object System.Text.UTF8Encoding($false)))
-        Invoke-AwsCli @(
-            'cloudfront', 'update-distribution', '--id', $DistributionId,
-            '--if-match', $current.ETag, '--distribution-config', "file://$configPath",
-            '--profile', $Profile
-        ) | Out-Null
-        Invoke-AwsCli @('cloudfront', 'wait', 'distribution-deployed', '--id', $DistributionId, '--profile', $Profile) | Out-Null
-    }
-    finally {
-        if (Test-Path -LiteralPath $configPath) {
-            Remove-Item -LiteralPath $configPath -Force
-        }
-    }
-}
-
 if (-not $Execute) {
-    Write-Output 'Dry run only. This script disables the site, cancels its CloudFront Free plan, empties the stack-owned static bucket, and deletes both stacks only with -Execute and typed confirmation.'
+    Write-Output 'Dry run only. This removes the GitHub Pages site, its public build variables, and the Hyderabad staging stack only with -Execute and typed confirmation.'
     return
 }
 
 $hasMainStack = Test-StackExists $MainStack $Region
-$hasWafStack = Test-StackExists $WafStack $PlanRegion
-if (-not $hasMainStack -and -not $hasWafStack) {
-    Write-Output 'No Blanket Run staging stacks were found.'
+$repositoryVariables = Invoke-GhJson @('variable', 'list', '--repo', $GitHubRepository, '--json', 'name')
+$stagingVariables = @($repositoryVariables | Where-Object { $_.name -in $GitHubVariableNames })
+$pagesResult = & gh api $GitHubPagesEndpoint 2>&1
+$pagesExitCode = $LASTEXITCODE
+$hasPagesSite = $pagesExitCode -eq 0
+if ($pagesExitCode -ne 0 -and ($pagesResult -join ' ') -notmatch 'Not Found|404') {
+    throw "Could not inspect GitHub Pages settings: $($pagesResult -join [Environment]::NewLine)"
+}
+
+if (-not $hasMainStack -and -not $hasPagesSite -and $stagingVariables.Count -eq 0) {
+    Write-Output 'No Blanket Run staging stack, Pages site, or build variables were found.'
     return
 }
 
 $confirmation = Read-Host 'This permanently deletes the staging app and its synthetic data. Type DELETE BLANKET RUN STAGING'
 if ($confirmation -cne 'DELETE BLANKET RUN STAGING') {
-    throw 'Cleanup cancelled; no AWS resources were changed.'
+    throw 'Cleanup cancelled; no AWS or GitHub resources were changed.'
 }
 
-$distributionId = $null
-$bucket = $null
-$distributionArn = $null
-$webAclArn = $null
+if ($hasPagesSite) {
+    Invoke-GhCli @('api', '--method', 'DELETE', $GitHubPagesEndpoint) | Out-Null
+}
+foreach ($variable in $stagingVariables) {
+    Invoke-GhCli @('variable', 'delete', $variable.name, '--repo', $GitHubRepository) | Out-Null
+}
+
 if ($hasMainStack) {
-    $distributionId = Get-StackOutput $MainStack $Region 'CloudFrontDistributionId'
-    $bucket = Get-StackOutput $MainStack $Region 'FrontendBucketName'
-    $distributionArn = Invoke-AwsCli @(
-        'cloudfront', 'get-distribution', '--id', $distributionId,
-        '--profile', $Profile, '--query', 'Distribution.ARN', '--output', 'text'
-    )
-}
-if ($hasWafStack) {
-    $webAclArn = Get-StackOutput $WafStack $PlanRegion 'WebAclArn'
-}
-
-if ($distributionId) {
-    Disable-Distribution $distributionId
-}
-
-if ($distributionArn -or $webAclArn) {
-    $plans = Invoke-AwsJson @(
-        'pricing-plan-manager', 'list-subscriptions',
-        '--profile', $Profile, '--region', $PlanRegion, '--output', 'json'
-    )
-    $relatedPlans = @($plans.subscriptionSummaries | Where-Object {
-        ($distributionArn -and $_.resourceArns -contains $distributionArn) -or
-        ($webAclArn -and $_.resourceArns -contains $webAclArn)
-    })
-    foreach ($summary in $relatedPlans) {
-        $details = Invoke-AwsJson @(
-            'pricing-plan-manager', 'get-subscription', '--arn', $summary.arn,
-            '--profile', $Profile, '--region', $PlanRegion, '--output', 'json'
-        )
-        if ($details.subscription.planTier -ne 'FREE') {
-            throw "Refusing to cancel the non-free CloudFront plan '$($details.subscription.planTier)'."
-        }
-        Invoke-AwsCli @(
-            'pricing-plan-manager', 'cancel-subscription',
-            '--arn', $details.subscription.arn, '--if-match', $details.subscription.eTag,
-            '--profile', $Profile, '--region', $PlanRegion
-        ) | Out-Null
-    }
-}
-
-if ($bucket) {
+    $bucket = Get-StackOutput $MainStack $Region 'DeploymentBucketName'
     Invoke-AwsCli @('s3', 'rm', "s3://$bucket", '--recursive', '--profile', $Profile, '--region', $Region) | Out-Null
-}
-if ($hasMainStack) {
     Invoke-AwsCli @('cloudformation', 'delete-stack', '--stack-name', $MainStack, '--profile', $Profile, '--region', $Region) | Out-Null
     Invoke-AwsCli @('cloudformation', 'wait', 'stack-delete-complete', '--stack-name', $MainStack, '--profile', $Profile, '--region', $Region) | Out-Null
 }
-if ($hasWafStack) {
-    Invoke-AwsCli @('cloudformation', 'delete-stack', '--stack-name', $WafStack, '--profile', $Profile, '--region', $PlanRegion) | Out-Null
-    Invoke-AwsCli @('cloudformation', 'wait', 'stack-delete-complete', '--stack-name', $WafStack, '--profile', $Profile, '--region', $PlanRegion) | Out-Null
-}
 
-Write-Output 'Blanket Run staging resources were removed.'
+Write-Output 'GitHub Pages staging configuration and Hyderabad AWS staging resources were removed.'

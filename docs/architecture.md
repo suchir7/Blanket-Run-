@@ -34,23 +34,27 @@ The local session format is not a Cognito integration.
 ```mermaid
 flowchart LR
     Browser["Responsive web app<br/>React + Vite + TypeScript"]
-    CDN["CloudFront Free plan<br/>private S3 origin"]
+    Pages["GitHub Pages<br/>HTTPS static frontend"]
     Auth["Amazon Cognito<br/>self-sign-up; no email verification"]
     Gateway["API Gateway HTTP API<br/>Cognito JWT authorizer"]
     Lambda["Python Lambda API"]
     DB[("Provisioned DynamoDB<br/>single staging state document")]
 
-    Browser --> CDN
+    Browser --> Pages
     Browser --> Auth
-    CDN --> Gateway
+    Browser --> Gateway
     Gateway --> Lambda
     Lambda --> DB
 ```
 
 This is a temporary stakeholder-review design, not a production architecture.
-The deployment scripts are prepared, but AWS resources have not been
-provisioned. Use synthetic data only. Shelter accounts require coordinator
-approval; the first coordinator is bootstrapped separately.
+The deployment scripts are prepared, but GitHub Pages is not enabled and AWS
+resources have not been provisioned. The static frontend is hosted by GitHub
+Pages over HTTPS; it calls the Hyderabad API directly with CORS restricted to
+the Pages origin. This avoids CloudFront, whose distribution creation was
+blocked by an unresolved AWS account restriction. Use synthetic data only.
+Shelter accounts require coordinator approval; the first coordinator is
+bootstrapped separately.
 
 ## AI feature direction
 
@@ -67,11 +71,11 @@ or change deliveries without a user's explicit action. Coordinator summaries
 should identify the underlying operational facts and their freshness.
 
 ## AWS staging boundary
-- CloudFront serves the static app from a private S3 bucket and applies the CloudFront Free plan's attached WAF rate limit.
+- GitHub Pages serves the static app over HTTPS. A private Hyderabad S3 bucket stores only the Lambda deployment package; API Gateway accepts browser requests only from the configured Pages origin.
 - API Gateway HTTP API routes `/api/*` to Lambda, with a 5-request/second target throttle and 20-request burst. A Cognito JWT authorizer protects application routes; the Lambda also verifies the ID token and derives roles from server-managed profiles.
 - Cognito self-sign-up is auto-confirmed for temporary staging without email verification. Do not use real or sensitive user data.
 - DynamoDB stores a single JSON state document behind a distributed write lock. This preserves current workflow behavior for low-volume synthetic staging; it is not the scalable production data model.
-- The HTTP API allowance is 1 million requests per month for up to 12 months for eligible new accounts. Hyderabad overage pricing is currently $1.05 per million requests, with possible data-transfer charges. The throttle is a best-effort rate limit, not a monthly spending cap. Recheck account eligibility and pricing immediately before deployment; never upgrade the Free plan without explicit approval.
+- The HTTP API allowance is 1 million requests per month for up to 12 months for eligible new accounts. Hyderabad overage pricing is currently $1.05 per million requests, with possible data-transfer charges. The throttle is a best-effort rate limit, not a monthly spending cap. Recheck account eligibility and pricing immediately before deployment; never upgrade the Free plan without explicit approval. GitHub Pages is expected to avoid AWS frontend-hosting charges; AWS backend usage and storage can still incur charges.
 
 ## Local development
 The local backend is a development adapter with persistent JSON storage and backend-managed cookie sessions, for functional iteration without AWS access. It is not the staging data store or Cognito integration. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
@@ -94,4 +98,4 @@ The local adapter authenticates accounts using salted password hashes and opaque
 The local API enforces role checks and shelter ownership for shelter request reads/updates. Shelter receipt confirmation accepts an actual received quantity and records discrepancies against the delivered quantity.
 
 ## AWS account and cost gate
-Read-only checks confirmed the configured Hyderabad region and an active AWS Free plan. No AWS resources have been created. The deployment script refuses to provision with root credentials. Before deployment, configure a named IAM principal, recheck plan status, credits, regional pricing, and free-tier eligibility, then review and explicitly approve the deployment.
+Read-only checks confirmed the configured Hyderabad region and an active AWS Free plan. No AWS resources have been created. Deployment requires the active Free plan and an explicit typed confirmation; root credentials require the additional `-AllowRoot` opt-in. Prefer a named IAM principal, and recheck plan status, credits, regional pricing, and free-tier eligibility before approving deployment.
