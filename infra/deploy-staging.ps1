@@ -1,5 +1,6 @@
 param(
-    [switch]$Execute
+    [switch]$Execute,
+    [switch]$AllowRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,6 +95,7 @@ function Cancel-FreeSubscription {
 
 if (-not $Execute) {
     Write-Output 'Dry run only. This script creates AWS resources only when run with -Execute and the confirmation phrase DEPLOY.'
+    Write-Output 'When using the AWS root identity, deployment also requires the explicit -AllowRoot switch.'
     Write-Output 'Plan: ap-south-2 HTTP API, Cognito, provisioned DynamoDB, private S3, and CloudFront Free plan with a WAF rate limit.'
     Write-Output 'The HTTP API has a 1M requests/month free allowance for the first 12 months; excess Hyderabad requests are currently $1.05 per million, before data transfer.'
     Write-Output 'Email verification, SMS, custom domains, NAT, paid AI, and long-retention logs are excluded.'
@@ -101,8 +103,12 @@ if (-not $Execute) {
 }
 
 $identity = Invoke-AwsJson @('sts', 'get-caller-identity', '--profile', $Profile, '--region', $Region, '--output', 'json')
-if ($identity.Arn -match '^arn:[^:]+:iam::\d+:root$') {
-    throw 'Refusing to deploy with the AWS root identity. Configure a named IAM user or role with the required deployment permissions, then retry.'
+$isRoot = $identity.Arn -match '^arn:[^:]+:iam::\d+:root$'
+if ($isRoot -and -not $AllowRoot) {
+    throw 'Refusing to deploy with the AWS root identity unless -AllowRoot is explicitly supplied.'
+}
+if ($isRoot) {
+    Write-Warning 'Deploying with root credentials as explicitly authorized. Keep the Free plan active and do not enter any upgrade flow.'
 }
 $accountPlan = Invoke-AwsJson @('freetier', 'get-account-plan-state', '--profile', $Profile, '--region', $Region, '--output', 'json')
 if ($accountPlan.accountPlanType -ne 'FREE' -or $accountPlan.accountPlanStatus -ne 'ACTIVE') {
