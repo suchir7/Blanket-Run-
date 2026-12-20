@@ -57,6 +57,11 @@ directly. Shelter accounts need coordinator approval from **Access requests**.
 Coordinator accounts are created by an administrator, not through public
 signup.
 
+For the deployed AWS staging app, `backend/bootstrap_admin.py` creates the
+first coordinator. To add another coordinator, run it with
+`--allow-additional` after setting the staging AWS environment variables; it
+prompts for the new coordinator's details in the terminal.
+
 ## Verify
 
 Run the backend tests:

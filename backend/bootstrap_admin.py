@@ -1,3 +1,4 @@
+import argparse
 import getpass
 import os
 import uuid
@@ -7,7 +8,15 @@ import boto3
 import app
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Create a Blanket Run coordinator account.")
+    parser.add_argument(
+        "--allow-additional",
+        action="store_true",
+        help="Allow creating a coordinator when an active coordinator already exists.",
+    )
+    args = parser.parse_args(argv)
+
     region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
     pool_id = os.environ.get("COGNITO_USER_POOL_ID")
     if not region or not pool_id or not os.environ.get("DYNAMODB_TABLE"):
@@ -28,7 +37,10 @@ def main():
 
     cognito = boto3.client("cognito-idp", region_name=region)
     existing = app.load()
-    if any(user.get("role") == "coordinator" and user.get("status") == "active" for user in existing["users"]):
+    if not args.allow_additional and any(
+        user.get("role") == "coordinator" and user.get("status") == "active"
+        for user in existing["users"]
+    ):
         raise SystemExit("An active coordinator already exists.")
     if any(app.normalized_email(user.get("email")) == email for user in existing["users"]):
         raise SystemExit("An account with this email already exists.")
@@ -52,7 +64,10 @@ def main():
         )
         with app.LOCK, app.STATE_WRITE_LOCK:
             db = app.load()
-            if any(user.get("role") == "coordinator" and user.get("status") == "active" for user in db["users"]):
+            if not args.allow_additional and any(
+                user.get("role") == "coordinator" and user.get("status") == "active"
+                for user in db["users"]
+            ):
                 raise RuntimeError("An active coordinator was created by another administrator.")
             if any(app.normalized_email(user.get("email")) == email for user in db["users"]):
                 raise RuntimeError("An account with this email was created by another administrator.")
