@@ -275,6 +275,15 @@ Resources:
       AuthorizationType: NONE
       Target: !Sub integrations/${ApiIntegration}
 
+  ApiOptionsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: DeployApi
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: OPTIONS /{proxy+}
+      AuthorizationType: NONE
+      Target: !Sub integrations/${ApiIntegration}
+
   ApiDefaultStage:
     Type: AWS::ApiGatewayV2::Stage
     Condition: DeployApi
