@@ -109,7 +109,7 @@ if (-not $hasMainStack -and -not $hasPagesSite -and $stagingVariables.Count -eq 
 }
 
 $confirmation = Read-Host 'This permanently deletes the staging app and its synthetic data. Type DELETE BLANKET RUN STAGING'
-if ($confirmation -cne 'DELETE BLANKET RUN STAGING') {
+if ($confirmation.Trim() -cne 'DELETE BLANKET RUN STAGING') {
     throw 'Cleanup cancelled; no AWS or GitHub resources were changed.'
 }
 

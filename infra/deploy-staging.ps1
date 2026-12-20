@@ -166,7 +166,7 @@ if ($pagesSiteAlreadyEnabled -and $pagesState.Site.build_type -ne 'workflow') {
 }
 
 $confirmation = Read-Host 'This deploys the reviewed temporary staging stack. Type DEPLOY to proceed'
-if ($confirmation -cne 'DEPLOY') {
+if ($confirmation.Trim() -cne 'DEPLOY') {
     throw 'Deployment cancelled; no AWS resources were created.'
 }
 
