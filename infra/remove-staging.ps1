@@ -56,6 +56,19 @@ function Invoke-GhJson {
     return (($output -join [Environment]::NewLine) | ConvertFrom-Json)
 }
 
+function Get-GitHubPagesSite {
+    try {
+        Invoke-GhJson @('api', $GitHubPagesEndpoint) | Out-Null
+        return $true
+    }
+    catch {
+        if ($_.Exception.Message -match 'Not Found \(HTTP 404\)') {
+            return $false
+        }
+        throw
+    }
+}
+
 function Test-StackExists {
     param([string]$Name, [string]$StackRegion)
     $query = "StackSummaries[?StackName=='$Name' && StackStatus!='DELETE_COMPLETE'].StackName"
@@ -88,12 +101,7 @@ if (-not $Execute) {
 $hasMainStack = Test-StackExists $MainStack $Region
 $repositoryVariables = Invoke-GhJson @('variable', 'list', '--repo', $GitHubRepository, '--json', 'name')
 $stagingVariables = @($repositoryVariables | Where-Object { $_.name -in $GitHubVariableNames })
-$pagesResult = & gh api $GitHubPagesEndpoint 2>&1
-$pagesExitCode = $LASTEXITCODE
-$hasPagesSite = $pagesExitCode -eq 0
-if ($pagesExitCode -ne 0 -and ($pagesResult -join ' ') -notmatch 'Not Found|404') {
-    throw "Could not inspect GitHub Pages settings: $($pagesResult -join [Environment]::NewLine)"
-}
+$hasPagesSite = Get-GitHubPagesSite
 
 if (-not $hasMainStack -and -not $hasPagesSite -and $stagingVariables.Count -eq 0) {
     Write-Output 'No Blanket Run staging stack, Pages site, or build variables were found.'

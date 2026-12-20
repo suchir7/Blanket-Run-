@@ -60,6 +60,19 @@ function Invoke-GhJson {
     return (($output -join [Environment]::NewLine) | ConvertFrom-Json)
 }
 
+function Get-GitHubPagesSite {
+    try {
+        $site = Invoke-GhJson @('api', $GitHubPagesEndpoint)
+        return [pscustomobject]@{ Exists = $true; Site = $site }
+    }
+    catch {
+        if ($_.Exception.Message -match 'Not Found \(HTTP 404\)') {
+            return [pscustomobject]@{ Exists = $false; Site = $null }
+        }
+        throw
+    }
+}
+
 function Test-StackExists {
     param([string]$Name, [string]$StackRegion)
     $query = "StackSummaries[?StackName=='$Name' && StackStatus!='DELETE_COMPLETE'].StackName"
@@ -146,14 +159,9 @@ if ($conflictingVariables.Count -gt 0) {
     throw "Repository variables already exist ($($conflictingVariables.name -join ', ')); inspect them before deployment."
 }
 
-$pagesResult = & gh api $GitHubPagesEndpoint 2>&1
-$pagesExitCode = $LASTEXITCODE
-$pagesSiteAlreadyEnabled = $pagesExitCode -eq 0
-$pagesJson = $pagesResult -join ''
-if ($pagesExitCode -ne 0 -and ($pagesResult -join ' ') -notmatch 'Not Found|404') {
-    throw "Could not inspect GitHub Pages settings: $($pagesResult -join [Environment]::NewLine)"
-}
-if ($pagesSiteAlreadyEnabled -and $pagesJson -notmatch '"build_type"\s*:\s*"workflow"') {
+$pagesState = Get-GitHubPagesSite
+$pagesSiteAlreadyEnabled = $pagesState.Exists
+if ($pagesSiteAlreadyEnabled -and $pagesState.Site.build_type -ne 'workflow') {
     throw 'GitHub Pages is already enabled with a different publishing source; inspect the repository settings before deployment.'
 }
 
@@ -214,9 +222,6 @@ try {
     if (-not $pagesSiteAlreadyEnabled) {
         Invoke-GhCli @('api', '--method', 'POST', $GitHubPagesEndpoint, '--field', 'build_type=workflow') | Out-Null
         $pagesSiteCreated = $true
-    }
-    elseif (($pagesResult -join '') -notmatch '"build_type"\s*:\s*"workflow"') {
-        Invoke-GhCli @('api', '--method', 'PUT', $GitHubPagesEndpoint, '--field', 'build_type=workflow') | Out-Null
     }
 
     $workflowTriggeredAt = (Get-Date).ToUniversalTime()
