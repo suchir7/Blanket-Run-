@@ -244,6 +244,22 @@ try {
 catch {
     $deploymentError = $_
     try {
+        if ($mainStackCreated -and (Test-StackExists $MainStack $Region)) {
+            try {
+                $events = Invoke-AwsJson @(
+                    'cloudformation', 'describe-stack-events', '--stack-name', $MainStack,
+                    '--profile', $Profile, '--region', $Region, '--output', 'json'
+                )
+                foreach ($event in @($events.StackEvents | Where-Object {
+                    $_.ResourceStatus -like '*_FAILED'
+                })) {
+                    Write-Warning "$($event.LogicalResourceId) $($event.ResourceStatus): $($event.ResourceStatusReason)"
+                }
+            }
+            catch {
+                Write-Warning "Could not read failed stack events before cleanup: $_"
+            }
+        }
         if ($subscriptionArn) { Cancel-FreeSubscription $subscriptionArn }
         if ($mainStackCreated) {
             Empty-StackBuckets $MainStack $Region
