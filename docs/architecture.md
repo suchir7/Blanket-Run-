@@ -25,36 +25,53 @@ requires coordinator approval, and coordinator accounts are created through
 the interactive local bootstrap command. This adapter and its JSON store are
 for local development, not production use.
 
-The future AWS API must derive permissions from verified Cognito identity and
+The deployed AWS API derives permissions from Cognito identity and
 server-managed role assignments, never from a role selected in the browser.
 The local session format is not a Cognito integration.
 
-### Temporary AWS staging target (prepared, not deployed)
+### Deployed AWS staging
 
 ```mermaid
 flowchart LR
-    Browser["Responsive web app<br/>React + Vite + TypeScript"]
-    Pages["GitHub Pages<br/>HTTPS static frontend"]
-    Auth["Amazon Cognito<br/>self-sign-up; no email verification"]
-    Gateway["API Gateway HTTP API<br/>Cognito JWT authorizer"]
-    Lambda["Python Lambda API"]
-    DB[("Provisioned DynamoDB<br/>single staging state document")]
+    Browser["Browser"]
+    Pages["GitHub Pages<br/>React + Vite static frontend"]
+    Auth["Amazon Cognito<br/>sign-up and sign-in"]
+    PreSignUp["Pre-sign-up Lambda<br/>auto-confirms staging accounts"]
+    Gateway["Amazon API Gateway<br/>HTTP API + Cognito JWT authorizer"]
+    Lambda["AWS Lambda<br/>Python API"]
+    DB[("Amazon DynamoDB<br/>provisioned single state document")]
+    S3[("Private Amazon S3<br/>Lambda deployment package")]
+    Logs["Amazon CloudWatch Logs"]
 
     Browser --> Pages
     Browser --> Auth
-    Browser --> Gateway
+    Auth --> PreSignUp
+    Browser -->|"Cognito ID token"| Gateway
     Gateway --> Lambda
     Lambda --> DB
+    Lambda --> Logs
+    S3 -. "deployment code" .-> Lambda
 ```
 
-This is a temporary stakeholder-review design, not a production architecture.
-The deployment scripts are prepared, but GitHub Pages is not enabled and AWS
-resources have not been provisioned. The static frontend is hosted by GitHub
-Pages over HTTPS; it calls the Hyderabad API directly with CORS restricted to
-the Pages origin. This avoids CloudFront, whose distribution creation was
-blocked by an unresolved AWS account restriction. Use synthetic data only.
-Shelter accounts require coordinator approval; the first coordinator is
-bootstrapped separately.
+This is a stakeholder-review staging deployment, not a production
+architecture. GitHub Actions builds and publishes the frontend to GitHub Pages
+from `main`; the live site is
+`https://suchir7.github.io/Blanket-Run-/`. The frontend calls the API directly
+at `https://z9fru2w4ql.execute-api.ap-south-2.amazonaws.com`, with CORS
+restricted to the Pages origin. The API and data services run in `ap-south-2`
+(Hyderabad). AWS CloudFormation defines the stack; a private S3 bucket stores
+the Lambda deployment package, and CloudWatch Logs retains Lambda logs for a
+short period. This deployment does not use Amplify, EC2, or CloudFront.
+
+Cognito handles email/password authentication and issues ID tokens. The
+pre-sign-up Lambda auto-confirms staging sign-ups without email verification.
+API Gateway validates ID tokens, and the API resolves role assignments from
+server-managed profiles. Shelter accounts remain pending until a coordinator
+approves them. Coordinator accounts are created by an administrator.
+
+DynamoDB stores the staging application state in one JSON document behind a
+distributed write lock. The table uses provisioned capacity. This is a
+low-volume staging design; use synthetic data only.
 
 ## AI feature direction
 
@@ -71,11 +88,9 @@ or change deliveries without a user's explicit action. Coordinator summaries
 should identify the underlying operational facts and their freshness.
 
 ## AWS staging boundary
-- GitHub Pages serves the static app over HTTPS. A private Hyderabad S3 bucket stores only the Lambda deployment package; API Gateway accepts browser requests only from the configured Pages origin.
-- API Gateway HTTP API routes application requests to Lambda through a Cognito JWT-authorized default route, with a 5-request/second target throttle and 20-request burst. The public `/api/health` route supports health checks, and an unauthenticated `OPTIONS /{proxy+}` route handles CORS preflight. The Lambda also verifies the ID token and derives roles from server-managed profiles.
-- Cognito self-sign-up is auto-confirmed for temporary staging without email verification. Do not use real or sensitive user data.
-- DynamoDB stores a single JSON state document behind a distributed write lock. This preserves current workflow behavior for low-volume synthetic staging; it is not the scalable production data model.
-- The HTTP API allowance is 1 million requests per month for up to 12 months for eligible new accounts. Hyderabad overage pricing is currently $1.05 per million requests, with possible data-transfer charges. The throttle is a best-effort rate limit, not a monthly spending cap. Recheck account eligibility and pricing immediately before deployment; never upgrade the Free plan without explicit approval. GitHub Pages is expected to avoid AWS frontend-hosting charges; AWS backend usage and storage can still incur charges.
+- API Gateway HTTP API routes application requests to Lambda through a Cognito JWT-authorized default route, with a 5-request/second target throttle and 20-request burst. The public `/api/health` route supports health checks, and an unauthenticated `OPTIONS /{proxy+}` route handles CORS preflight.
+- The Lambda also verifies the ID token and derives roles from server-managed profiles. DynamoDB is a single-document staging store, not a scalable production data model.
+- AWS backend usage and storage can incur charges; review current billing and regional pricing before making infrastructure changes. The API throttle is a best-effort rate limit, not a monthly spending cap.
 
 ## Local development
 The local backend is a development adapter with persistent JSON storage and backend-managed cookie sessions, for functional iteration without AWS access. It is not the staging data store or Cognito integration. Keep business rules isolated so the adapter can be replaced by DynamoDB repositories and Lambda/API Gateway handlers.
@@ -93,9 +108,11 @@ The adapter currently demonstrates:
 
 ## Local correctness boundaries
 
-The local adapter authenticates accounts using salted password hashes and opaque, hashed session tokens. It derives role/ownership from the active server-side account, not from a browser-selected identity. It uses a process lock and persistent JSON file for development. It is not a production DynamoDB implementation and should not be treated as evidence of distributed atomicity. Production AWS deployment will require verified identity tokens, DynamoDB transactions/conditional writes, and an independently deployable Lambda/API implementation.
+The local adapter authenticates accounts using salted password hashes and opaque, hashed session tokens. It derives role/ownership from the active server-side account, not from a browser-selected identity. It uses a process lock and persistent JSON file for development. It is not the deployed staging authentication or persistence implementation, and it should not be treated as evidence of distributed atomicity.
 
 The local API enforces role checks and shelter ownership for shelter request reads/updates. Shelter receipt confirmation accepts an actual received quantity and records discrepancies against the delivered quantity.
 
-## AWS account and cost gate
-Read-only checks confirmed the configured Hyderabad region and an active AWS Free plan. No AWS resources have been created. Deployment requires the active Free plan and an explicit typed confirmation; root credentials require the additional `-AllowRoot` opt-in. Prefer a named IAM principal, and recheck plan status, credits, regional pricing, and free-tier eligibility before approving deployment.
+## Deployment and cost
+The staging stack is deployed in Hyderabad. Its AWS services can incur charges;
+check the AWS Billing console for current usage, credits, and pricing. Do not
+assume free-tier eligibility or treat API throttling as a spend limit.

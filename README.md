@@ -5,7 +5,7 @@
 Blanket Run helps community teams verify winter supplies, respond to shelter
 needs, and coordinate accountable volunteer deliveries.
 
-> **Project status:** Local-first MVP complete · GitHub Pages/AWS staging prepared, not deployed
+> **Project status:** Local MVP complete · AWS staging deployed for testing, not production
 
 ## What it does
 
@@ -83,21 +83,68 @@ inventory and request workflows, concurrent pickup claims, delivery state
 changes, and request parsing. See the [local development guide](docs/local-development.md)
 for the full workflow and troubleshooting steps.
 
-## Architecture and data boundaries
+## Architecture and services
 
-The local application consists of a React, Vite, and TypeScript frontend and a
-Python HTTP API. The API persists local accounts and operational data in
-`backend/data.json` (ignored by Git). Local account passwords are hashed and
-sessions use an HttpOnly cookie.
+### Deployed staging
 
-**Local authentication and JSON storage are for development—not production.**
-The local app is not connected to Amazon Cognito. No GitHub Pages or AWS
-resources are provisioned. Inventory and requests begin with seeded local
-data. The request assistant currently uses a deterministic parser rather than
-a hosted AI service.
+The public staging app is available at
+[suchir7.github.io/Blanket-Run-/](https://suchir7.github.io/Blanket-Run-/).
+Its frontend is built and published to GitHub Pages by GitHub Actions from
+`main`; there is no `gh-pages` branch.
 
-For the temporary AWS staging boundary and implementation status, see the
-[architecture notes](docs/architecture.md) and the separate
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Pages["GitHub Pages<br/>React + Vite static frontend"]
+    Cognito["Amazon Cognito<br/>sign-up and sign-in"]
+    Gateway["Amazon API Gateway<br/>HTTP API + JWT authorizer"]
+    Api["AWS Lambda<br/>Python API"]
+    State[("Amazon DynamoDB<br/>application state")]
+    Package[("Private Amazon S3<br/>Lambda deployment package")]
+    Logs["Amazon CloudWatch Logs"]
+
+    Browser --> Pages
+    Browser --> Cognito
+    Browser -->|"Cognito ID token"| Gateway
+    Gateway --> Api
+    Api --> State
+    Api --> Logs
+    Package -. "deployment code" .-> Api
+```
+
+| Service | Purpose |
+| --- | --- |
+| **GitHub Actions and GitHub Pages** | Build the frontend and host its static files over HTTPS. |
+| **Amazon Cognito** | User pool for email/password sign-up and sign-in. A pre-sign-up Lambda auto-confirms staging accounts; shelter accounts still require coordinator approval in the app. |
+| **Amazon API Gateway (HTTP API)** | Public API endpoint; validates Cognito ID tokens on application routes and handles browser CORS preflight. |
+| **AWS Lambda** | Runs the Python API and enforces server-side roles and workflow rules. |
+| **Amazon DynamoDB** | Stores the staging application state as one JSON document, protected by a distributed write lock; the table uses provisioned capacity. |
+| **Private Amazon S3** | Holds the Lambda deployment package only; it does not host the website. |
+| **Amazon CloudWatch Logs** | Stores short-retention Lambda logs. |
+| **AWS CloudFormation** | Defines the staging AWS resources in `infra/staging.yaml`. |
+
+The API is in AWS region **`ap-south-2` (Hyderabad)** at
+`https://z9fru2w4ql.execute-api.ap-south-2.amazonaws.com`. The frontend calls
+it directly; CORS is restricted to the GitHub Pages origin. The DynamoDB
+single-document design is for low-volume staging, not a production-scale data
+model.
+
+**We do not use AWS Amplify, EC2, CloudFront, or Bedrock.** GitHub Pages hosts
+the frontend; AWS hosts the API and its data services. AWS backend usage can
+incur charges.
+
+### Local development
+
+The local application uses a React, Vite, and TypeScript frontend with a
+Python HTTP API. It persists local accounts and operational data in
+`backend/data.json` (ignored by Git); local account passwords are hashed and
+sessions use an HttpOnly cookie. This local authentication and JSON storage
+are for development only and are separate from the deployed Cognito and
+DynamoDB staging services. Inventory and requests begin with seeded local
+data. The request assistant uses a deterministic parser rather than a hosted
+AI service.
+
+For more detail, see the [architecture notes](docs/architecture.md) and the
 [build plan](docs/build-plan.md).
 
 ## Project layout
