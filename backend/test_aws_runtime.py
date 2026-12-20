@@ -126,6 +126,24 @@ class AwsRuntimeTest(unittest.TestCase):
         self.assertEqual(json.loads(table.item["payload"]), state)
         self.assertEqual(loaded, state)
 
+    def test_dynamodb_write_lock_release_aliases_owner_attribute(self):
+        class FakeTable:
+            delete_kwargs = None
+
+            def delete_item(self, **kwargs):
+                self.delete_kwargs = kwargs
+
+        table = FakeTable()
+        lock = app.DynamoWriteLock()
+        lock.table = table
+        lock.owner = "lock-owner"
+
+        lock.__exit__(None, None, None)
+
+        self.assertEqual(table.delete_kwargs["ConditionExpression"], "#owner = :owner")
+        self.assertEqual(table.delete_kwargs["ExpressionAttributeNames"], {"#owner": "owner"})
+        self.assertEqual(table.delete_kwargs["ExpressionAttributeValues"], {":owner": "lock-owner"})
+
     def test_presignup_auto_confirms_without_verifying_email(self):
         payload = {"response": {}}
         result = presignup.lambda_handler(payload, None)

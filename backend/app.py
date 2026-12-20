@@ -66,7 +66,8 @@ class DynamoWriteLock:
    try:
     self.table.delete_item(
      Key={"pk":"APP#LOCK","sk":"WRITE"},
-     ConditionExpression="owner = :owner",
+     ConditionExpression="#owner = :owner",
+     ExpressionAttributeNames={"#owner":"owner"},
      ExpressionAttributeValues={":owner":self.owner})
    except Exception as error:
     code=getattr(error,"response",{}).get("Error",{}).get("Code")
