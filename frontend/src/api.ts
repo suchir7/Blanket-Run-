@@ -35,7 +35,18 @@ export async function api<T>(path:string, init:RequestInit={}):Promise<T>{
   if(cognitoEnabled&&response.status===401&&retry&&await refreshCognitoSession())return send(false)
   return response
  }
- const response=await send(true)
+ const method=(init.method||'GET').toUpperCase()
+ const rateLimitRetries=method==='GET'?2:0
+ let response:Response
+ for(let attempt=0;;attempt++){
+  response=await send(true)
+  if(response.status!==429||attempt>=rateLimitRetries)break
+  const retryAfter=Number(response.headers.get('Retry-After'))
+  const delay=Number.isFinite(retryAfter)&&retryAfter>=0
+   ?Math.min(retryAfter*1000,5000)
+   :400*2**attempt+Math.floor(Math.random()*250)
+  await new Promise(resolve=>setTimeout(resolve,delay))
+ }
  let data:{error?:string}
  try{data=await response.json()}catch{
   if(response.ok)throw new Error('The server returned an unreadable response')
